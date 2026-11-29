@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "discover (list questions), dry_run (forecast but don't post) or live (post forecasts)"
+        description: "discover (list questions), backtest (replay resolved questions), dry_run (forecast but don't post) or live (post forecasts)"
         required: true
         default: dry_run
         type: choice
-        options: [discover, dry_run, live]
+        options: [discover, backtest, dry_run, live]
   push:
     branches: [main]
     paths:
@@ -36,11 +36,14 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
       - name: Run Market Pulse bot
-        # A code change (push) only ever lists questions or does a dry run;
+        # A code change (push) only replays past questions and does a dry run;
         # forecasts are posted only by the schedule or a manual "live" run.
         run: |
-          MODE="${{ github.event.inputs.mode }}"
-          if [ "${{ github.event_name }}" = "push" ]; then MODE="discover"; fi
-          uv run python market_pulse.py --mode "$MODE"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            uv run python market_pulse.py --mode backtest
+            uv run python market_pulse.py --mode dry_run
+          else
+            uv run python market_pulse.py --mode "${{ github.event.inputs.mode }}"
+          fi
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
