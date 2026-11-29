@@ -711,12 +711,14 @@ if __name__ == "__main__":
     print_startup_banner(run_mode, will_publish=publish_to_metaculus)
 
     # Configure the bot. Every model slot uses OpenRouter's free-model router
-    # ("openrouter/free"), so runs cost nothing per token. Three forecasts per
-    # question keeps a run inside OpenRouter's daily cap on free requests.
+    # ("openrouter/free"), so runs cost nothing per token. The account has
+    # bought credits once, which lifts the free-request cap to 1,000 a day;
+    # five forecasts per question (the median is posted) is roughly 20-25
+    # requests per question, well inside that.
     # Removing the `llms=` block makes forecasting-tools fall back to paid models.
     template_bot = FallTemplateBot2026(
         research_reports_per_question=1,
-        predictions_per_research_report=3,
+        predictions_per_research_report=5,
         use_research_summary_to_forecast=False,
         publish_reports_to_metaculus=publish_to_metaculus,
         folder_to_save_reports_to=None,
