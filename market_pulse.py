@@ -675,16 +675,16 @@ def backtest() -> None:
     by_kind: dict[str, list[float]] = {}
     for q in questions:
         plan = plan_for(q.question_text)
-        try:
-            outcome = float(resolutions.get(q.id_of_question, "") or "nan")
-        except ValueError:
-            continue  # annulled or ambiguous
-        if not math.isfinite(outcome) or q.close_time is None:
+        if q.close_time is None:
             continue
         as_of = q.close_time.date() - timedelta(days=1)
         try:
             f, start, end = build_forecast(q, plan, as_of)
             mine = realised_value(q, plan)
+            # The API hides official resolutions from bot accounts, so fall back
+            # to the answer recomputed from the same market data.
+            official = resolutions.get(q.id_of_question)
+            outcome = float(official) if official not in (None, "") else float(mine)
             bits = score_bits(f.samples, q, outcome)
         except Exception as e:  # noqa: BLE001
             print(f"BT-FAIL q{q.id_of_question}: {type(e).__name__}: {e}")
