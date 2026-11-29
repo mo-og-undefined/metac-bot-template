@@ -4,8 +4,8 @@ name: Heartbeat
 # fire on this account.
 #
 # Each heartbeat:
-#   1. starts the tournament bot, and Market Pulse if it hasn't run live for
-#      about 6 hours;
+#   1. starts the tournament bot, and Market Pulse if it hasn't run live since
+#      the latest of its slots (05:10, 11:10, 17:10, 23:10 UTC);
 #   2. if the "timer" environment has a wait timer (Settings > Environments >
 #      timer > Wait timer), waits on it and then starts the next heartbeat.
 #      No runner is used while waiting, so the chain costs nothing between beats.
@@ -65,19 +65,29 @@ jobs:
       - name: Start Market Pulse if it's due
         continue-on-error: true
         run: |
+          # Market Pulse posts at 05:10, 11:10, 17:10 and 23:10 UTC. New Market
+          # Pulse questions open at 16:00-17:00 UTC, so the 17:10 run posts on
+          # them soon after they open.
+          now=$(date -u +%s)
+          today=$(date -u -d "$(date -u +%Y-%m-%d)" +%s)
+          slot=$(( today - 3600 + 600 ))   # yesterday 23:10
+          for hour in 5 11 17 23; do
+            t=$(( today + hour * 3600 + 600 ))
+            if [ "$t" -le "$now" ]; then slot=$t; fi
+          done
+          echo "Latest Market Pulse slot: $(date -u -d "@$slot" '+%Y-%m-%d %H:%M') UTC"
           gh run list --workflow run_market_pulse.yaml --limit 40 \
             --json displayTitle,createdAt,status,conclusion > runs.json
-          now=$(date -u +%s)
           # Live runs are titled "Market Pulse bot (live)" or "(schedule)".
-          recent_ok=$(jq --argjson now "$now" '[.[]
+          recent_ok=$(jq --argjson slot "$slot" '[.[]
               | select(.displayTitle | test("\\((live|schedule)\\)"))
               | select(.status != "completed" or .conclusion == "success")
-              | select(($now - (.createdAt | fromdateiso8601)) < 20700)] | length' runs.json)
+              | select((.createdAt | fromdateiso8601) >= $slot)] | length' runs.json)
           recent_fail=$(jq --argjson now "$now" '[.[]
               | select(.displayTitle | test("\\((live|schedule)\\)"))
               | select(.status == "completed" and .conclusion != "success")
               | select(($now - (.createdAt | fromdateiso8601)) < 3300)] | length' runs.json)
-          echo "Live runs in the last 5h45m: $recent_ok; failed live runs in the last 55 min: $recent_fail"
+          echo "Live runs since that slot: $recent_ok; failed live runs in the last 55 min: $recent_fail"
           if [ "$recent_ok" -eq 0 ] && [ "$recent_fail" -eq 0 ]; then
             for try in 1 2 3; do
               gh workflow run run_market_pulse.yaml --ref main -f mode=live && exit 0

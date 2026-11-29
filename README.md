@@ -3,15 +3,16 @@
 > **This fork also runs a Market Pulse bot** (`market_pulse.py`, workflow `Market Pulse bot`).
 > It forecasts Metaculus's Market Pulse questions (return spreads, end-of-period yields and
 > credit spreads, maximum intraday VIX) from market data with filtered historical simulation,
-> no LLM involved. Every 6 hours it posts updated forecasts on open questions; a push only
-> backtests and dry-runs. On 265 resolved Market Pulse questions (2025 Q3 to 2026 Q4) its 80%
+> no LLM involved. Four times a day it posts updated forecasts on open questions; a push
+> only backtests and dry-runs. On 265 resolved Market Pulse questions (2025 Q3 to 2026 Q4) its 80%
 > intervals contained the outcome 80% of the time. The main bot (`main.py`) runs on
 > OpenRouter's free models.
 >
 > **How the bots get started.** GitHub's own timer was slow to fire on this account, and
 > tournament questions are only open for 3 hours, so the `Heartbeat` workflow starts the
-> bots instead: every ~20 minutes it starts the tournament bot, and Market Pulse when it
-> hasn't run live for 6 hours. The pause between heartbeats is the 20-minute wait timer on
+> bots instead: every ~20 minutes it starts the tournament bot, and it starts Market Pulse
+> at 05:10, 11:10, 17:10 and 23:10 UTC (new Market Pulse questions open at 16:00-17:00
+> UTC). The pause between heartbeats is the 20-minute wait timer on
 > the `timer` environment (Settings > Environments). To start a run by hand, change a file
 > in `.github/run-now/` and push, or run `Heartbeat` from the Actions tab.
 >

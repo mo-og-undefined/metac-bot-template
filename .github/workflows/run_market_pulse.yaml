@@ -13,7 +13,7 @@ on:
         type: choice
         options: [discover, backtest, dry_run, live]
   schedule:
-    - cron: "17 */6 * * *" # every 6 hours: posts forecasts on open questions
+    - cron: "12 5,11,17,23 * * *" # posts forecasts on open questions; the Heartbeat also starts these
   push:
     branches: [main]
     paths:
