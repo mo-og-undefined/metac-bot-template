@@ -9,6 +9,8 @@ on:
         default: dry_run
         type: choice
         options: [discover, backtest, dry_run, live]
+  schedule:
+    - cron: "17 */6 * * *" # every 6 hours: posts forecasts on open questions
   push:
     branches: [main]
     paths:
@@ -42,6 +44,8 @@ jobs:
           if [ "${{ github.event_name }}" = "push" ]; then
             uv run python market_pulse.py --mode backtest
             uv run python market_pulse.py --mode dry_run
+          elif [ "${{ github.event_name }}" = "schedule" ]; then
+            uv run python market_pulse.py --mode live
           else
             uv run python market_pulse.py --mode "${{ github.event.inputs.mode }}"
           fi

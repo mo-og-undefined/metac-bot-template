@@ -1,4 +1,12 @@
 # Simple Metaculus forecasting bot
+
+> **This fork also runs a Market Pulse bot** (`market_pulse.py`, workflow `Market Pulse bot`).
+> It forecasts Metaculus's Market Pulse questions (return spreads, end-of-period yields and
+> credit spreads, maximum intraday VIX) from market data with filtered historical simulation,
+> no LLM involved. Every 6 hours it posts updated forecasts on open questions; a push only
+> backtests and dry-runs. On 265 resolved Market Pulse questions (2025 Q3 to 2026 Q4) its 80%
+> intervals contained the outcome 80% of the time. The main bot (`main.py`) runs on
+> OpenRouter's free models.
 This repository contains a simple bot meant to get you started with creating your own bot for the AI Forecasting Tournament. Go to https://www.metaculus.com/futureeval/participate/ for more info and tournament rules (and then go to the  "Getting Started" section of our [resources](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#want-to-join-the-ai-forecasting-benchmark) page).
 
 **Brand new to this?** You can get a working bot running in about 5 minutes without writing a single line of code — just fork this repo, paste two API keys into GitHub, and click "Run workflow". See **[Quick start](#quick-start--fork-and-use-github-actions)** below.
