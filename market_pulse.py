@@ -97,6 +97,30 @@ def probe_sources() -> None:
             print(f"PROBE {name}: FAILED {type(e).__name__}: {e}")
 
 
+def print_post_rules(post_ids: list[int]) -> None:
+    """Print the resolution rules stored on each group post."""
+    import os
+
+    import requests
+
+    headers = {"Authorization": f"Token {os.environ['METACULUS_TOKEN']}"}
+    for post_id in post_ids:
+        r = requests.get(
+            f"https://www.metaculus.com/api/posts/{post_id}/", headers=headers, timeout=30
+        )
+        data = r.json()
+        group = data.get("group_of_questions") or {}
+        rules = {
+            "post_id": post_id,
+            "title": data.get("title"),
+            "description": (group.get("description") or "")[:1500],
+            "resolution_criteria": (group.get("resolution_criteria") or "")[:1500],
+            "fine_print": (group.get("fine_print") or "")[:1500],
+            "keys": sorted(group.keys()),
+        }
+        print("RULES " + json.dumps(rules, default=str))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["discover"], default="discover")
@@ -104,7 +128,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.mode == "discover":
         discover(args.tournament)
-        probe_sources()
+        print_post_rules([46015, 46014, 46013, 46011, 46010, 46008, 46007])
 
 
 if __name__ == "__main__":
