@@ -306,14 +306,23 @@ class VolModel:
     @classmethod
     def fit(cls, changes: np.ndarray) -> "VolModel":
         changes = changes[-(LONG_RUN_DAYS + 30):]
-        v = ewma_variance(changes)
+        # Volatility is estimated from changes capped at 4 robust standard
+        # deviations (rolling 60-day median absolute deviation). One-off jumps
+        # such as earnings days or bad data ticks carry little information about
+        # the coming weeks, while sustained turbulence still raises the estimate.
+        capped = changes.copy()
+        for t in range(len(changes)):
+            window = changes[max(0, t - 60):t] if t >= 20 else changes[:60]
+            mad = np.median(np.abs(window - np.median(window))) * 1.4826 + 1e-12
+            capped[t] = np.clip(changes[t], -4 * mad, 4 * mad)
+        v = ewma_variance(capped)
         shocks = changes[30:] / np.sqrt(v[30:-1])
         # No drift: past trends are not a forecast. Cap shocks at 6 standard
         # deviations so a freak day from a calm regime isn't replayed at the
         # scale of today's (possibly already stressed) volatility.
         shocks = np.clip((shocks - shocks.mean()) / shocks.std(), -6.0, 6.0)
         shocks = (shocks - shocks.mean()) / shocks.std()
-        return cls(shocks, float(np.sqrt(v[-1])), float(changes[-LONG_RUN_DAYS:].std()))
+        return cls(shocks, float(np.sqrt(v[-1])), float(capped[-LONG_RUN_DAYS:].std()))
 
     def sigma_path(self, horizon: int) -> np.ndarray:
         k = np.arange(horizon)
@@ -592,6 +601,9 @@ def run_forecasts(post: bool) -> None:
             posted += 1
             print("   POSTED")
     print(f"SUMMARY posted={posted} skipped={skipped} failed={failed} (post={post})")
+    for (source, ident), s in _cache.items():
+        tail = ", ".join(f"{d:%m-%d} {c:.4g}" for d, c in zip(s.dates[-6:], s.close[-6:]))
+        print(f"DATA {source}:{ident} rows={len(s.dates)} first={s.dates[0]} | {tail}")
 
 
 def realised_value(q, plan: Plan) -> float | None:
@@ -617,6 +629,8 @@ def backtest() -> None:
     today = datetime.now(timezone.utc).date()
     slugs = [f"market-pulse-{y:02d}q{q}" for y, q in [(25, 3), (25, 4), (26, 1), (26, 2), (26, 3), (26, 4)]]
     questions = get_questions(slugs, ["resolved"])
+    print(f"BACKTEST fetched {len(questions)} resolved questions; sample resolutions: "
+          f"{[(q.id_of_question, q.resolution_string) for q in questions[:5]]}")
     pits, inside80, inside98, rows = [], 0, 0, 0
     by_kind: dict[str, list[float]] = {}
     for q in questions:
