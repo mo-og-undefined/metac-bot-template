@@ -41,6 +41,8 @@ from forecasting_tools import (
     structure_output,
 )
 
+import free_news  # free news headlines for the research step (no API keys)
+
 dotenv.load_dotenv()
 logger = logging.getLogger(__name__)
 
@@ -159,7 +161,11 @@ class FallTemplateBot2026(ForecastBot):
             elif not researcher or researcher == "None" or researcher == "no_research":
                 research = ""
             else:
-                research = await self.get_llm("researcher", "llm").invoke(prompt)
+                # A plain model can't browse, so give it free news headlines.
+                # Falls back to the model's own knowledge if nothing is found.
+                research = await free_news.research(
+                    question, self.get_llm("researcher", "llm"), prompt
+                )
             logger.info(f"Found Research for URL {question.page_url}:\n{research}")
             return research
 

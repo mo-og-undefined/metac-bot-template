@@ -223,8 +223,8 @@ def research_prompt(question, headlines: str) -> str:
     return (
         "You are an assistant to a superforecaster. The superforecaster will "
         "give you a question they intend to forecast on. Write a concise but "
-        "detailed rundown of the most relevant news, including whether the "
-        "question would resolve Yes or No based on current information. "
+        "detailed rundown of the most relevant news, including how the "
+        "question would resolve based on current information. "
         "You do not produce forecasts yourself.\n\n"
         f"Today is {today}. Below are news headlines from a web search, with "
         "their dates and sources. Base the rundown on them where they are "
