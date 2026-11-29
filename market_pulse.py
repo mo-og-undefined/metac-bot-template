@@ -637,7 +637,12 @@ def resolutions_by_question(post_ids: set[int]) -> dict[int, str]:
             print(f"BT-FAIL post {post_id}: {e}")
             continue
         group = data.get("group_of_questions") or {}
-        for sub in group.get("questions", []) + ([data["question"]] if data.get("question") else []):
+        subs = group.get("questions", []) + ([data["question"]] if data.get("question") else [])
+        if not found and subs:  # show the shape once, to keep the backtest debuggable
+            first = subs[0]
+            print(f"BT-SHAPE post {post_id}: question keys {sorted(first.keys())}; "
+                  f"resolution-like fields { {k: first[k] for k in first if 'resol' in k or 'outcome' in k} }")
+        for sub in subs:
             if sub.get("resolution") is not None:
                 found[sub["id"]] = str(sub["resolution"])
         time.sleep(0.3)
