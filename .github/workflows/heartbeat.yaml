@@ -40,11 +40,13 @@ jobs:
       - name: Check the timer environment
         id: timer
         run: |
+          # A missing environment gives a 404, which counts as no timer.
           wait=$(gh api "repos/$GH_REPO/environments/timer" \
                    --jq '[.protection_rules[]? | select(.type == "wait_timer") | .wait_timer] | first // 0' \
-                   2>/dev/null || echo 0)
-          echo "Wait timer on the 'timer' environment: ${wait:-0} minutes"
-          if [ "${wait:-0}" -ge 10 ]; then
+                   2>/dev/null) || wait="missing"
+          echo "Wait timer on the 'timer' environment: $wait"
+          case "$wait" in ''|*[!0-9]*) wait=0 ;; esac
+          if [ "$wait" -ge 10 ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
