@@ -24,7 +24,21 @@ def discover(tournament_id: str) -> None:
     )
     questions = asyncio.run(client.get_questions_matching_filter(api_filter))
     print(f"DISCOVER {tournament_id}: {len(questions)} questions (any status)")
+    seen_groups = set()
     for q in questions:
+        group = (q.api_json or {}).get("group_of_questions") or {}
+        if group and q.id_of_post not in seen_groups and str(q.state).endswith("UPCOMING"):
+            seen_groups.add(q.id_of_post)
+            group_text = {
+                k: group.get(k) for k in ("description", "resolution_criteria", "fine_print")
+            }
+            print(
+                "GROUP "
+                + json.dumps(
+                    {"post_id": q.id_of_post, "title": (q.api_json or {}).get("title"), **group_text},
+                    default=str,
+                )
+            )
         info = {
             "type": getattr(q, "question_type", type(q).__name__),
             "question_id": q.id_of_question,
@@ -52,14 +66,45 @@ def discover(tournament_id: str) -> None:
         print("QUESTION " + json.dumps(info, default=str))
 
 
+PROBE_URLS = {
+    "yahoo_vix": "https://query1.finance.yahoo.com/v8/finance/chart/%5EVIX?range=1mo&interval=1d",
+    "yahoo_nvda": "https://query1.finance.yahoo.com/v8/finance/chart/NVDA?range=1mo&interval=1d",
+    "yahoo_es": "https://query1.finance.yahoo.com/v8/finance/chart/ES=F?range=1mo&interval=1d",
+    "yahoo2_gc": "https://query2.finance.yahoo.com/v8/finance/chart/GC=F?range=1mo&interval=1d",
+    "stooq_nvda": "https://stooq.com/q/d/l/?s=nvda.us&i=d",
+    "stooq_vix": "https://stooq.com/q/d/l/?s=%5Evix&i=d",
+    "fred_dgs10": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10",
+    "fred_hyoas": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=BAMLH0A0HYM2",
+    "fred_vixcls": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=VIXCLS",
+    "fred_sp500": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=SP500",
+    "fred_ndx": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=NASDAQ100",
+    "fred_wti": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DCOILWTICO",
+    "kraken_paxg": "https://api.kraken.com/0/public/OHLC?pair=PAXGUSD&interval=1440",
+    "cboe_vix": "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv",
+}
+
+
+def probe_sources() -> None:
+    import requests
+
+    headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) metac-bot"}
+    for name, url in PROBE_URLS.items():
+        try:
+            r = requests.get(url, headers=headers, timeout=20)
+            body = r.text
+            print(f"PROBE {name}: http {r.status_code}, {len(body)} bytes, tail={body[-160:]!r}")
+        except Exception as e:  # noqa: BLE001
+            print(f"PROBE {name}: FAILED {type(e).__name__}: {e}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["discover"], default="discover")
     parser.add_argument("--tournament", default=MetaculusClient.CURRENT_MARKET_PULSE_ID)
     args = parser.parse_args()
     if args.mode == "discover":
-        for tournament in [args.tournament, "market-pulse-26q3"]:
-            discover(tournament)
+        discover(args.tournament)
+        probe_sources()
 
 
 if __name__ == "__main__":
