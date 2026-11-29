@@ -7,6 +7,18 @@
 > backtests and dry-runs. On 265 resolved Market Pulse questions (2025 Q3 to 2026 Q4) its 80%
 > intervals contained the outcome 80% of the time. The main bot (`main.py`) runs on
 > OpenRouter's free models.
+>
+> **How the bots get started.** GitHub's own timer was slow to fire on this account, and
+> tournament questions are only open for 3 hours, so the `Heartbeat` workflow starts the
+> bots instead: every ~20 minutes it starts the tournament bot, and Market Pulse when it
+> hasn't run live for 6 hours. The pause between heartbeats is the 20-minute wait timer on
+> the `timer` environment (Settings > Environments). To start a run by hand, change a file
+> in `.github/run-now/` and push, or run `Heartbeat` from the Actions tab.
+>
+> **Research.** The free models can't browse, so `free_news.py` gives them dated headlines
+> from Google News and Bing News search (free, no keys). `Test research (no posting)` checks
+> it without posting anything.
+
 This repository contains a simple bot meant to get you started with creating your own bot for the AI Forecasting Tournament. Go to https://www.metaculus.com/futureeval/participate/ for more info and tournament rules (and then go to the  "Getting Started" section of our [resources](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#want-to-join-the-ai-forecasting-benchmark) page).
 
 **Brand new to this?** You can get a working bot running in about 5 minutes without writing a single line of code — just fork this repo, paste two API keys into GitHub, and click "Run workflow". See **[Quick start](#quick-start--fork-and-use-github-actions)** below.

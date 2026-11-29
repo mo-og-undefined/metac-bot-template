@@ -591,6 +591,8 @@ def run_forecasts(post: bool) -> None:
             print(f"FAIL q{q.id_of_question}: {type(e).__name__}: {e}")
             continue
         status = "open" if is_open else "upcoming"
+        if is_open:  # shows whether Metaculus reports our earlier forecast (gates the comment)
+            status += ", forecast before" if q.already_forecasted else ", first forecast"
         print(f"FORECAST q{q.id_of_question} [{status}] {q.question_text[:70]} | {start}..{end} | "
               f"{describe(f.samples)} | bounds [{q.lower_bound}, {q.upper_bound}]")
         print(f"   {f.notes}")
