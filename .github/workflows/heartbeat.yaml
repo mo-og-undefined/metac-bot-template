@@ -1,0 +1,121 @@
+name: Heartbeat
+
+# Starts the bots without relying on GitHub's own timer, which has been slow to
+# fire on this account.
+#
+# Each heartbeat:
+#   1. starts the tournament bot, and Market Pulse if it hasn't run live for
+#      about 6 hours;
+#   2. if the "timer" environment has a wait timer (Settings > Environments >
+#      timer > Wait timer), waits on it and then starts the next heartbeat.
+#      No runner is used while waiting, so the chain costs nothing between beats.
+#
+# Ways to start it: push a change under .github/run-now/, run it by hand from
+# the Actions tab, or let the backup schedule below fire.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/run-now/**"
+      - ".github/workflows/heartbeat.yaml"
+  schedule:
+    - cron: "23 */2 * * *" # backup: restarts the chain if it ever stops
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  start_bots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      timer_ready: ${{ steps.timer.outputs.ready }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check the timer environment
+        id: timer
+        run: |
+          wait=$(gh api "repos/$GH_REPO/environments/timer" \
+                   --jq '[.protection_rules[]? | select(.type == "wait_timer") | .wait_timer] | first // 0' \
+                   2>/dev/null || echo 0)
+          echo "Wait timer on the 'timer' environment: ${wait:-0} minutes"
+          if [ "${wait:-0}" -ge 10 ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "No usable wait timer, so this heartbeat won't schedule the next one."
+          fi
+
+      - name: Start the tournament bot
+        continue-on-error: true
+        run: |
+          for try in 1 2 3; do
+            gh workflow run run_bot_on_tournament.yaml --ref main && exit 0
+            sleep 15
+          done
+          exit 1
+
+      - name: Start Market Pulse if it's due
+        continue-on-error: true
+        run: |
+          gh run list --workflow run_market_pulse.yaml --limit 40 \
+            --json displayTitle,createdAt,status,conclusion > runs.json
+          now=$(date -u +%s)
+          # Live runs are titled "Market Pulse bot (live)" or "(schedule)".
+          recent_ok=$(jq --argjson now "$now" '[.[]
+              | select(.displayTitle | test("\\((live|schedule)\\)"))
+              | select(.status != "completed" or .conclusion == "success")
+              | select(($now - (.createdAt | fromdateiso8601)) < 20700)] | length' runs.json)
+          recent_fail=$(jq --argjson now "$now" '[.[]
+              | select(.displayTitle | test("\\((live|schedule)\\)"))
+              | select(.status == "completed" and .conclusion != "success")
+              | select(($now - (.createdAt | fromdateiso8601)) < 3300)] | length' runs.json)
+          echo "Live runs in the last 5h45m: $recent_ok; failed live runs in the last 55 min: $recent_fail"
+          if [ "$recent_ok" -eq 0 ] && [ "$recent_fail" -eq 0 ]; then
+            for try in 1 2 3; do
+              gh workflow run run_market_pulse.yaml --ref main -f mode=live && exit 0
+              sleep 15
+            done
+            exit 1
+          fi
+          echo "Market Pulse isn't due yet."
+
+  next_heartbeat:
+    needs: start_bots
+    if: always() && needs.start_bots.outputs.timer_ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: timer # its wait timer is the pause between heartbeats
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Start the next heartbeat
+        run: |
+          # Safety: if the wait timer didn't actually make us wait, stop here
+          # rather than start heartbeats back to back.
+          created=$(gh api "repos/$GH_REPO/actions/runs/${{ github.run_id }}" --jq .created_at)
+          waited=$(( $(date -u +%s) - $(date -u -d "$created" +%s) ))
+          echo "This heartbeat started $waited seconds ago."
+          if [ "$waited" -lt 600 ]; then
+            echo "Less than 10 minutes since this heartbeat started, so the wait timer isn't working. Not chaining."
+            exit 0
+          fi
+          # Only one chain should run. If a newer heartbeat is already going,
+          # leave the chain to it.
+          newer=$(gh run list --workflow heartbeat.yaml --limit 50 --json databaseId,status \
+                    --jq "[.[] | select(.status != \"completed\" and .databaseId > ${{ github.run_id }})] | length")
+          if [ "$newer" -gt 0 ]; then
+            echo "A newer heartbeat is already running; leaving the chain to it."
+            exit 0
+          fi
+          for try in 1 2 3; do
+            gh workflow run heartbeat.yaml --ref main && exit 0
+            sleep 15
+          done
+          exit 1

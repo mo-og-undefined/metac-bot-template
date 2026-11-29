@@ -1,4 +1,7 @@
 name: Market Pulse bot
+# The title shows the mode, e.g. "Market Pulse bot (live)". The heartbeat
+# workflow reads it to tell when the last live run was.
+run-name: "Market Pulse bot (${{ github.event_name == 'workflow_dispatch' && inputs.mode || github.event_name }})"
 
 on:
   workflow_dispatch:
