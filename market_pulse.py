@@ -31,7 +31,6 @@ import asyncio
 import csv
 import hashlib
 import io
-import json
 import logging
 import math
 import re
@@ -625,26 +624,63 @@ def realised_value(q, plan: Plan) -> float | None:
     return max(highs) if highs else None
 
 
+def resolutions_by_question(post_ids: set[int]) -> dict[int, str]:
+    """The list endpoint omits resolutions, so read them from each post's detail page."""
+    import os
+
+    headers = {"Authorization": f"Token {os.environ['METACULUS_TOKEN']}"}
+    found: dict[int, str] = {}
+    for post_id in sorted(post_ids):
+        try:
+            data = _get_json_with_auth(f"https://www.metaculus.com/api/posts/{post_id}/", headers)
+        except Exception as e:  # noqa: BLE001
+            print(f"BT-FAIL post {post_id}: {e}")
+            continue
+        group = data.get("group_of_questions") or {}
+        for sub in group.get("questions", []) + ([data["question"]] if data.get("question") else []):
+            if sub.get("resolution") is not None:
+                found[sub["id"]] = str(sub["resolution"])
+        time.sleep(0.3)
+    return found
+
+
+def _get_json_with_auth(url: str, headers: dict) -> dict:
+    for attempt in range(4):
+        r = requests.get(url, headers={**HTTP_HEADERS, **headers}, timeout=30)
+        if r.status_code == 200:
+            return r.json()
+        time.sleep(3 * (attempt + 1))
+    raise RuntimeError(f"HTTP {r.status_code} from {url}")
+
+
+_backtest_inputs: tuple[list, dict[int, str]] | None = None
+
+
 def backtest() -> None:
-    today = datetime.now(timezone.utc).date()
-    slugs = [f"market-pulse-{y:02d}q{q}" for y, q in [(25, 3), (25, 4), (26, 1), (26, 2), (26, 3), (26, 4)]]
-    questions = get_questions(slugs, ["resolved"])
-    print(f"BACKTEST fetched {len(questions)} resolved questions; sample resolutions: "
-          f"{[(q.id_of_question, q.resolution_string) for q in questions[:5]]}")
+    global _backtest_inputs
+    if _backtest_inputs is None:
+        slugs = [f"market-pulse-{y:02d}q{q}"
+                 for y, q in [(25, 3), (25, 4), (26, 1), (26, 2), (26, 3), (26, 4)]]
+        found = [q for q in get_questions(slugs, ["resolved"]) if plan_for(q.question_text)]
+        _backtest_inputs = (found, resolutions_by_question({q.id_of_post for q in found}))
+    questions, resolutions = _backtest_inputs
+    print(f"BACKTEST {len(questions)} resolved questions of supported types; "
+          f"{len(resolutions)} resolutions found")
     pits, inside80, inside98, rows = [], 0, 0, 0
     by_kind: dict[str, list[float]] = {}
     for q in questions:
         plan = plan_for(q.question_text)
         try:
-            outcome = float(q.resolution_string)
-        except (TypeError, ValueError):
-            continue
-        if plan is None or q.close_time is None:
+            outcome = float(resolutions.get(q.id_of_question, "") or "nan")
+        except ValueError:
+            continue  # annulled or ambiguous
+        if not math.isfinite(outcome) or q.close_time is None:
             continue
         as_of = q.close_time.date() - timedelta(days=1)
         try:
             f, start, end = build_forecast(q, plan, as_of)
             mine = realised_value(q, plan)
+            bits = score_bits(f.samples, q, outcome)
         except Exception as e:  # noqa: BLE001
             print(f"BT-FAIL q{q.id_of_question}: {type(e).__name__}: {e}")
             continue
@@ -654,16 +690,34 @@ def backtest() -> None:
         inside80 += int(p[1] <= outcome <= p[2])
         inside98 += int(p[0] <= outcome <= p[3])
         pits.append(pit)
-        by_kind.setdefault(plan.kind, []).append(pit)
+        by_kind.setdefault(plan.kind, []).append((pit, bits))
         print(f"BT q{q.id_of_question} {plan.kind:7s} {start}..{end} official={outcome:.3f} "
-              f"ours={mine if mine is None else round(mine, 3)} pit={pit:.2f} "
+              f"ours={mine if mine is None else round(mine, 3)} pit={pit:.2f} bits={bits:.2f} "
               f"| {describe(f.samples)} | {q.question_text[:60]}")
     if rows:
         print(f"BACKTEST {rows} questions: inside 80% interval {inside80 / rows:.0%}, "
               f"inside 98% interval {inside98 / rows:.0%}, mean PIT {np.mean(pits):.2f}")
         for kind, values in by_kind.items():
-            print(f"   {kind}: n={len(values)} mean PIT {np.mean(values):.2f}, "
-                  f"80% coverage {np.mean([(0.1 <= v <= 0.9) for v in values]):.0%}")
+            kp = [v[0] for v in values]
+            print(f"   {kind}: n={len(values)} mean PIT {np.mean(kp):.2f}, "
+                  f"80% coverage {np.mean([(0.1 <= v <= 0.9) for v in kp]):.0%}, "
+                  f"98% coverage {np.mean([(0.01 <= v <= 0.99) for v in kp]):.0%}, "
+                  f"mean score {np.mean([v[1] for v in values]):.2f} bits vs uniform")
+
+
+def score_bits(samples: np.ndarray, q, outcome: float) -> float:
+    """Log score of the submitted (standardised) CDF at the outcome, in bits relative to
+    a uniform forecast over the question's range. Higher is better."""
+    cdf = to_cdf(samples, q)
+    pmf = np.diff(np.concatenate([[0.0], cdf, [1.0]]))  # below, 200 bins, above
+    lo, hi, n_bins = float(q.lower_bound), float(q.upper_bound), len(cdf) - 1
+    if outcome < lo:
+        idx = 0
+    elif outcome > hi:
+        idx = n_bins + 1
+    else:
+        idx = 1 + min(int((outcome - lo) / (hi - lo) * n_bins), n_bins - 1)
+    return float(np.log2(max(pmf[idx], 1e-9) * n_bins))
 
 
 def discover() -> None:
@@ -683,7 +737,13 @@ def main() -> None:
     if args.mode == "discover":
         discover()
     elif args.mode == "backtest":
-        backtest()
+        global VOL_DECAY, VOL_UNCERTAINTY
+        # Compare a few settings for how fast volatility returns to normal and
+        # how uncertain the volatility estimate is; the first row is the default.
+        for decay, uncertainty in [(0.97, 0.15), (0.94, 0.15), (0.99, 0.15), (0.97, 0.0), (0.97, 0.3)]:
+            VOL_DECAY, VOL_UNCERTAINTY = decay, uncertainty
+            print(f"=== VARIANT vol_decay={decay} vol_uncertainty={uncertainty}")
+            backtest()
     else:
         run_forecasts(post=args.mode == "live")
 
