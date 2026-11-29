@@ -593,6 +593,8 @@ def run_forecasts(post: bool) -> None:
         status = "open" if is_open else "upcoming"
         if is_open:  # shows whether Metaculus reports our earlier forecast (gates the comment)
             status += ", forecast before" if q.already_forecasted else ", first forecast"
+        elif q.open_time:
+            status += f", opens {q.open_time.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC"
         print(f"FORECAST q{q.id_of_question} [{status}] {q.question_text[:70]} | {start}..{end} | "
               f"{describe(f.samples)} | bounds [{q.lower_bound}, {q.upper_bound}]")
         print(f"   {f.notes}")
