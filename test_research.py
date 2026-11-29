@@ -88,7 +88,41 @@ def check_open_windows() -> None:
             print(f"    {opened:%Y-%m-%d %H:%M} UTC: {len(batch)} question(s), open {hours:.1f} h")
 
 
+def check_full_forecast(post_id: int) -> None:
+    """Run the bot exactly as main.py configures it, but with posting off."""
+    bot = FallTemplateBot2026(
+        research_reports_per_question=1,
+        predictions_per_research_report=5,
+        use_research_summary_to_forecast=False,
+        publish_reports_to_metaculus=False,
+        folder_to_save_reports_to=None,
+        skip_previously_forecasted_questions=False,
+        extra_metadata_in_explanation=True,
+        llms={
+            "default": GeneralLlm(
+                model="openrouter/openrouter/free",
+                temperature=0.3,
+                timeout=120,
+                allowed_tries=3,
+            ),
+            "summarizer": "openrouter/openrouter/free",
+            "researcher": "openrouter/openrouter/free",
+            "parser": "openrouter/openrouter/free",
+        },
+    )
+    question = MetaculusClient().get_question_by_post_id(post_id)
+    report = asyncio.run(bot.forecast_question(question))
+    print("\n" + "=" * 100)
+    print(f"FULL FORECAST (not posted) for {post_id}: {question.question_text}")
+    print(report.explanation[:6000])
+
+
 if __name__ == "__main__":
-    asyncio.run(check_sources())
-    check_open_windows()
-    check_research()
+    import sys
+
+    if "--full" in sys.argv:
+        check_full_forecast(int(sys.argv[sys.argv.index("--full") + 1]))
+    else:
+        asyncio.run(check_sources())
+        check_open_windows()
+        check_research()

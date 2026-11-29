@@ -1,7 +1,7 @@
 name: Test research (no posting)
 
-# Checks the free news research and prints how long questions stay open.
-# Posts nothing to Metaculus.
+# Runs the bot's research and forecasting on a question without posting.
+# (test_research.py with no arguments checks the news sources instead.)
 
 on:
   workflow_dispatch:
@@ -29,7 +29,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
       - name: Run checks
-        run: uv run python test_research.py
+        # A full forecast exactly as main.py runs it, on a question the bot has
+        # already forecast, with posting turned off.
+        run: uv run python test_research.py --full 46761
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
