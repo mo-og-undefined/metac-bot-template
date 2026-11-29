@@ -1,0 +1,35 @@
+name: Test research (no posting)
+
+# Checks the free news research and prints how long questions stay open.
+# Posts nothing to Metaculus.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - free_news.py
+      - test_research.py
+      - .github/workflows/test_research.yaml
+
+jobs:
+  test_research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Run checks
+        run: uv run python test_research.py
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
