@@ -51,6 +51,8 @@ N_SIMS = 20_000
 EWMA_LAMBDA = 0.94  # RiskMetrics daily decay
 VOL_DECAY = 0.97  # per day: today's volatility fades towards the long-run level
 VOL_UNCERTAINTY = 0.15  # spread of the per-path volatility multiplier (log scale)
+SIGMA_SCALE = 1.0  # overall widening of every forecast
+VIX_KAPPA_CAP = 0.10  # fastest daily mean reversion allowed for the VIX
 LONG_RUN_DAYS = 756  # about three years of trading days
 HTTP_HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) metac-market-pulse-bot"}
 
@@ -326,7 +328,7 @@ class VolModel:
     def sigma_path(self, horizon: int) -> np.ndarray:
         k = np.arange(horizon)
         var = self.sigma_long**2 + (VOL_DECAY**k) * (self.sigma_now**2 - self.sigma_long**2)
-        return np.sqrt(np.maximum(var, 1e-12))
+        return SIGMA_SCALE * np.sqrt(np.maximum(var, 1e-12))
 
     def draw(self, horizon: int, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
         """Simulated daily changes (n_sims x horizon) and the shock indices used."""
@@ -398,7 +400,7 @@ def forecast_vix_max(v: Series, start: date, end: date, as_of: date,
     # mean reversion of log VIX: dx = a + b * x_prev + e
     dx, xp = np.diff(x), x[:-1]
     b, a = np.polyfit(xp, dx, 1)
-    kappa = float(np.clip(-b, 0.005, 0.10))
+    kappa = float(np.clip(-b, 0.005, VIX_KAPPA_CAP))
     mu = float(np.clip(-a / b if b < 0 else np.median(x), math.log(10), math.log(40)))
     resid = dx - (a + b * xp)
     model = VolModel.fit(resid)
@@ -742,12 +744,13 @@ def main() -> None:
     if args.mode == "discover":
         discover()
     elif args.mode == "backtest":
-        global VOL_DECAY, VOL_UNCERTAINTY
-        # Compare a few settings for how fast volatility returns to normal and
-        # how uncertain the volatility estimate is; the first row is the default.
-        for decay, uncertainty in [(0.97, 0.15), (0.94, 0.15), (0.99, 0.15), (0.97, 0.0), (0.97, 0.3)]:
-            VOL_DECAY, VOL_UNCERTAINTY = decay, uncertainty
-            print(f"=== VARIANT vol_decay={decay} vol_uncertainty={uncertainty}")
+        global SIGMA_SCALE, VIX_KAPPA_CAP
+        # Compare settings for overall width and how fast the VIX may revert;
+        # the first row is the default.
+        for scale, kappa_cap in [(1.0, 0.10), (1.1, 0.10), (1.2, 0.10), (1.0, 0.05),
+                                 (1.0, 0.03), (1.1, 0.05)]:
+            SIGMA_SCALE, VIX_KAPPA_CAP = scale, kappa_cap
+            print(f"=== VARIANT sigma_scale={scale} vix_kappa_cap={kappa_cap}")
             backtest()
     else:
         run_forecasts(post=args.mode == "live")
