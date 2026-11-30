@@ -61,6 +61,26 @@ class PacedLlm(GeneralLlm):
     PACE_SECONDS = 4.0  # at most 15 requests a minute
     _next_start = 0.0
 
+    def __init__(self, model: str, fallback_model: str | None = None, **kwargs):
+        super().__init__(model=model, **kwargs)
+        self._fallback_model = fallback_model
+        self._init_kwargs = kwargs
+
+    async def invoke(self, prompt, system_prompt=None):
+        # If the pinned model fails (after its own retries), ask the free
+        # router instead, so a busy model never costs us a forecast.
+        try:
+            return await super().invoke(prompt, system_prompt)
+        except Exception as e:  # noqa: BLE001
+            if not self._fallback_model:
+                raise
+            logger.info(
+                f"{self.model} failed ({type(e).__name__}); "
+                f"retrying with {self._fallback_model}"
+            )
+            fallback = PacedLlm(model=self._fallback_model, **self._init_kwargs)
+            return await fallback.invoke(prompt, system_prompt)
+
     async def _mockable_direct_call_to_model(self, prompt):
         now = time.monotonic()
         start = max(now, PacedLlm._next_start)
@@ -77,22 +97,33 @@ class PacedLlm(GeneralLlm):
         return response
 
 
+# OpenRouter's free router: hands each request to any of its free models.
 FREE_MODEL = "openrouter/openrouter/free"
+# The strongest free model on OpenRouter. On Nov 30 2026 only 10 models were
+# free, among them a 1.7B Liquid model the router also hands out. Nemotron 3
+# Ultra scores about 7.9 on Metaculus's FutureEval model leaderboard (GPT-4o
+# = 0, DeepSeek v3.1 about 5.3), and answered quickly in a test.
+STRONG_FREE_MODEL = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
 
 
 def free_model_llms() -> dict:
-    """OpenRouter's free models for every role, paced to its rate limit.
+    """Nemotron 3 Ultra for every role, falling back to the free router, and
+    paced to OpenRouter's rate limit.
 
     The researcher stays a model name: run_research gives a named model free
     news headlines (see free_news.py).
     """
     return {
         "default": PacedLlm(
-            model=FREE_MODEL, temperature=0.3, timeout=120, allowed_tries=3
+            model=STRONG_FREE_MODEL,
+            fallback_model=FREE_MODEL,
+            temperature=0.3,
+            timeout=180,
+            allowed_tries=2,
         ),
-        "summarizer": PacedLlm(model=FREE_MODEL),
-        "researcher": FREE_MODEL,
-        "parser": PacedLlm(model=FREE_MODEL),
+        "summarizer": PacedLlm(model=STRONG_FREE_MODEL, fallback_model=FREE_MODEL),
+        "researcher": STRONG_FREE_MODEL,
+        "parser": PacedLlm(model=STRONG_FREE_MODEL, fallback_model=FREE_MODEL),
     }
 
 
@@ -235,7 +266,9 @@ class FallTemplateBot2026(ForecastBot):
                 # A plain model can't browse, so give it free news headlines.
                 # Falls back to the model's own knowledge if nothing is found.
                 research = await free_news.research(
-                    question, PacedLlm(model=researcher), prompt
+                    question,
+                    PacedLlm(model=researcher, fallback_model=FREE_MODEL),
+                    prompt,
                 )
             logger.info(f"Found Research for URL {question.page_url}:\n{research}")
             return research
