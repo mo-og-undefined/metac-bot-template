@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import logging
+import os
 import time
 from datetime import datetime, timezone
 from typing import Literal
@@ -61,24 +62,28 @@ class PacedLlm(GeneralLlm):
     PACE_SECONDS = 4.0  # at most 15 requests a minute
     _next_start = 0.0
 
-    def __init__(self, model: str, fallback_model: str | None = None, **kwargs):
+    def __init__(
+        self, model: str, fallback_models: list[str] | None = None, **kwargs
+    ):
         super().__init__(model=model, **kwargs)
-        self._fallback_model = fallback_model
+        self._fallback_models = list(fallback_models or [])
         self._init_kwargs = kwargs
 
     async def invoke(self, prompt, system_prompt=None):
-        # If the pinned model fails (after its own retries), ask the free
-        # router instead, so a busy model never costs us a forecast.
+        # If this model fails (after its own retries), try the next one in
+        # the list, so a busy or rate-limited model never costs a forecast.
         try:
             return await super().invoke(prompt, system_prompt)
         except Exception as e:  # noqa: BLE001
-            if not self._fallback_model:
+            if not self._fallback_models:
                 raise
+            next_model, *rest = self._fallback_models
             logger.info(
-                f"{self.model} failed ({type(e).__name__}); "
-                f"retrying with {self._fallback_model}"
+                f"{self.model} failed ({type(e).__name__}); retrying with {next_model}"
             )
-            fallback = PacedLlm(model=self._fallback_model, **self._init_kwargs)
+            fallback = PacedLlm(
+                model=next_model, fallback_models=rest, **self._init_kwargs
+            )
             return await fallback.invoke(prompt, system_prompt)
 
     async def _mockable_direct_call_to_model(self, prompt):
@@ -90,40 +95,50 @@ class PacedLlm(GeneralLlm):
         return await super()._mockable_direct_call_to_model(prompt)
 
     async def _call_litellm(self, prompt):
-        # The free router picks a different model each time; log which, so we
-        # can see whether pinning stronger free models would be worth it.
+        # Log which model actually answered (fallbacks and the free router can
+        # hand a request to a different one).
         response = await super()._call_litellm(prompt)
-        logger.info(f"Free model used: {getattr(response, 'model', 'unknown')}")
+        logger.info(f"Model used: {getattr(response, 'model', 'unknown')}")
         return response
 
 
 # OpenRouter's free router: hands each request to any of its free models.
 FREE_MODEL = "openrouter/openrouter/free"
 # The strongest free model on OpenRouter. On Nov 30 2026 only 10 models were
-# free, among them a 1.7B Liquid model the router also hands out. Nemotron 3
-# Ultra scores about 7.9 on Metaculus's FutureEval model leaderboard (GPT-4o
-# = 0, DeepSeek v3.1 about 5.3), and answered quickly in a test.
+# free there, among them a 1.7B Liquid model the router also hands out.
+# Nemotron 3 Ultra scores 7.9 on Metaculus's FutureEval model leaderboard
+# (Sep 2026; GPT-4o = 0).
 STRONG_FREE_MODEL = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+# Gemini 3.6 Flash is 4th on that leaderboard (12.7, ahead of GPT-5.6 Sol
+# High and Gemini 3.1 Pro), and free with a Google AI Studio key
+# (GEMINI_API_KEY) within Google's free-tier rate limits.
+GEMINI_MODEL = "gemini/gemini-3.6-flash"
 
 
 def free_model_llms() -> dict:
-    """Nemotron 3 Ultra for every role, falling back to the free router, and
-    paced to OpenRouter's rate limit.
+    """The models for each role, all free and paced to the rate limits.
 
-    The researcher stays a model name: run_research gives a named model free
-    news headlines (see free_news.py).
+    Forecasts use Gemini 3.6 Flash when a GEMINI_API_KEY is set, falling back
+    to Nemotron 3 Ultra and then the free router. Research and parsing use
+    Nemotron (saving Gemini's daily free quota for the forecasts). The
+    researcher stays a model name: run_research gives a named model free news
+    headlines (see free_news.py).
     """
+    if os.getenv("GEMINI_API_KEY"):
+        forecaster, forecaster_fallbacks = GEMINI_MODEL, [STRONG_FREE_MODEL, FREE_MODEL]
+    else:
+        forecaster, forecaster_fallbacks = STRONG_FREE_MODEL, [FREE_MODEL]
     return {
         "default": PacedLlm(
-            model=STRONG_FREE_MODEL,
-            fallback_model=FREE_MODEL,
+            model=forecaster,
+            fallback_models=forecaster_fallbacks,
             temperature=0.3,
             timeout=180,
             allowed_tries=2,
         ),
-        "summarizer": PacedLlm(model=STRONG_FREE_MODEL, fallback_model=FREE_MODEL),
+        "summarizer": PacedLlm(model=STRONG_FREE_MODEL, fallback_models=[FREE_MODEL]),
         "researcher": STRONG_FREE_MODEL,
-        "parser": PacedLlm(model=STRONG_FREE_MODEL, fallback_model=FREE_MODEL),
+        "parser": PacedLlm(model=STRONG_FREE_MODEL, fallback_models=[FREE_MODEL]),
     }
 
 
@@ -267,7 +282,7 @@ class FallTemplateBot2026(ForecastBot):
                 # Falls back to the model's own knowledge if nothing is found.
                 research = await free_news.research(
                     question,
-                    PacedLlm(model=researcher, fallback_model=FREE_MODEL),
+                    PacedLlm(model=researcher, fallback_models=[FREE_MODEL]),
                     prompt,
                 )
             logger.info(f"Found Research for URL {question.page_url}:\n{research}")
