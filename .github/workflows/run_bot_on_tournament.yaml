@@ -2,8 +2,8 @@ name: Forecast on new AI tournament questions
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "8,28,48 * * * *" # every 20 min, offset off the hour. Make sure to skip already-forecasted questions!
+  # No schedule: the Heartbeat workflow runs the bot about every 85 minutes.
+  # GitHub paused this fork when it was starting ~150 runs a day.
 
 # Add concurrency group to prevent parallel runs
 concurrency:

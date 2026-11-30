@@ -1,17 +1,24 @@
 name: Heartbeat
 
-# Starts the bots without relying on GitHub's own timer, which has been slow to
-# fire on this account.
+# Runs the bots, then starts the next heartbeat after a pause of about 80
+# minutes, so the bots run roughly 17 times a day.
 #
-# Each heartbeat:
-#   1. starts the tournament bot, and Market Pulse if it hasn't run live since
-#      the latest of its slots (05:10, 11:10, 17:10, 23:10 UTC);
-#   2. if the "timer" environment has a wait timer (Settings > Environments >
-#      timer > Wait timer), waits on it and then starts the next heartbeat.
-#      No runner is used while waiting, so the chain costs nothing between beats.
+# GitHub pauses forks that start a lot of workflow runs. It paused this one on
+# Nov 30 2026, when it was starting ~150 runs a day, so everything now happens
+# in one run per heartbeat:
+#   1. the tournament bot (Fall tournament + MiniBench). Their questions stay
+#      open for 3 hours, so a run every ~85 minutes reaches each one at least
+#      twice.
+#   2. Market Pulse, in the first heartbeat after each of its slots (05:10,
+#      11:10, 17:10, 23:10 UTC). New Market Pulse questions open at
+#      16:00-17:00 UTC.
+#   3. the pause: one to four jobs that each wait on the "timer" environment's
+#      wait timer (Settings > Environments > timer), adding up to at least
+#      80 minutes. No runner is used while waiting. Then it starts the next
+#      heartbeat.
 #
 # Ways to start it: push a change under .github/run-now/, run it by hand from
-# the Actions tab, or let the backup schedule below fire.
+# the Actions tab, or the twice-daily backup schedule below.
 
 on:
   workflow_dispatch:
@@ -19,55 +26,94 @@ on:
     branches: [main]
     paths:
       - ".github/run-now/**"
-      - ".github/workflows/heartbeat.yaml"
   schedule:
-    - cron: "23 */2 * * *" # backup: restarts the chain if it ever stops
+    - cron: "41 4,16 * * *" # backup: restarts the chain if it ever stops
 
 permissions:
   actions: write
   contents: read
 
 jobs:
-  start_bots:
+  run_bots:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 45
     outputs:
-      timer_ready: ${{ steps.timer.outputs.ready }}
+      pauses: ${{ steps.plan.outputs.pauses }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Check the timer environment
-        id: timer
+      - name: Plan this heartbeat
+        id: plan
         run: |
-          # A missing environment gives a 404, which counts as no timer.
-          wait=$(gh api "repos/$GH_REPO/environments/timer" \
-                   --jq '[.protection_rules[]? | select(.type == "wait_timer") | .wait_timer] | first // 0' \
-                   2>/dev/null) || wait="missing"
-          echo "Wait timer on the 'timer' environment: $wait"
-          case "$wait" in ''|*[!0-9]*) wait=0 ;; esac
-          if [ "$wait" -ge 10 ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
+          skip=false
+          pauses=0
+          # A backup run isn't needed while another heartbeat is alive.
+          others=$(gh run list --workflow heartbeat.yaml --limit 30 --json databaseId,status \
+                     --jq "[.[] | select(.status != \"completed\" and .databaseId != ${{ github.run_id }})] | length")
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$others" -gt 0 ]; then
+            echo "Another heartbeat is running, so this backup run does nothing."
+            skip=true
           else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "No usable wait timer, so this heartbeat won't schedule the next one."
+            # How many waits on the timer environment add up to 80+ minutes.
+            wait=$(gh api "repos/$GH_REPO/environments/timer" \
+                     --jq '[.protection_rules[]? | select(.type == "wait_timer") | .wait_timer] | first // 0' \
+                     2>/dev/null) || wait="missing"
+            echo "Wait timer on the 'timer' environment: $wait"
+            case "$wait" in ''|*[!0-9]*) wait=0 ;; esac
+            if [ "$wait" -ge 20 ]; then
+              pauses=$(( (80 + wait - 1) / wait ))
+              if [ "$pauses" -gt 4 ]; then pauses=4; fi
+              echo "Next heartbeat after $pauses x $wait minutes."
+            else
+              echo "No wait timer of 20+ minutes, so this heartbeat won't start another."
+            fi
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          echo "pauses=$pauses" >> "$GITHUB_OUTPUT"
+          # A skipped backup run cancels itself, so it doesn't count as the
+          # previous heartbeat when deciding whether Market Pulse is due.
+          if [ "$skip" = "true" ]; then
+            gh run cancel ${{ github.run_id }} || true
           fi
 
-      - name: Start the tournament bot
-        continue-on-error: true
-        run: |
-          for try in 1 2 3; do
-            gh workflow run run_bot_on_tournament.yaml --ref main && exit 0
-            sleep 15
-          done
-          exit 1
+      - name: Check out repository
+        if: steps.plan.outputs.skip != 'true'
+        uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        if: steps.plan.outputs.skip != 'true'
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        if: steps.plan.outputs.skip != 'true'
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        if: steps.plan.outputs.skip != 'true'
+        run: uv sync --locked
 
-      - name: Start Market Pulse if it's due
+      - name: Tournament bot (Fall tournament + MiniBench)
+        if: steps.plan.outputs.skip != 'true'
         continue-on-error: true
+        timeout-minutes: 30
+        run: uv run python main.py
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          PERPLEXITY_API_KEY: ${{ secrets.PERPLEXITY_API_KEY }}
+          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ASKNEWS_CLIENT_ID: ${{ secrets.ASKNEWS_CLIENT_ID }}
+          ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
+
+      - name: Is Market Pulse due?
+        id: market_pulse
+        if: steps.plan.outputs.skip != 'true'
         run: |
-          # Market Pulse posts at 05:10, 11:10, 17:10 and 23:10 UTC. New Market
-          # Pulse questions open at 16:00-17:00 UTC, so the 17:10 run posts on
-          # them soon after they open.
+          # Due if one of its slots has passed since the previous heartbeat
+          # (cancelled runs don't count), so each slot gets exactly one run.
           now=$(date -u +%s)
           today=$(date -u -d "$(date -u +%Y-%m-%d)" +%s)
           slot=$(( today - 3600 + 600 ))   # yesterday 23:10
@@ -75,59 +121,95 @@ jobs:
             t=$(( today + hour * 3600 + 600 ))
             if [ "$t" -le "$now" ]; then slot=$t; fi
           done
-          echo "Latest Market Pulse slot: $(date -u -d "@$slot" '+%Y-%m-%d %H:%M') UTC"
-          gh run list --workflow run_market_pulse.yaml --limit 40 \
-            --json displayTitle,createdAt,status,conclusion > runs.json
-          # Live runs are titled "Market Pulse bot (live)" or "(schedule)".
-          recent_ok=$(jq --argjson slot "$slot" '[.[]
-              | select(.displayTitle | test("\\((live|schedule)\\)"))
-              | select(.status != "completed" or .conclusion == "success")
-              | select((.createdAt | fromdateiso8601) >= $slot)] | length' runs.json)
-          recent_fail=$(jq --argjson now "$now" '[.[]
-              | select(.displayTitle | test("\\((live|schedule)\\)"))
-              | select(.status == "completed" and .conclusion != "success")
-              | select(($now - (.createdAt | fromdateiso8601)) < 3300)] | length' runs.json)
-          echo "Live runs since that slot: $recent_ok; failed live runs in the last 55 min: $recent_fail"
-          if [ "$recent_ok" -eq 0 ] && [ "$recent_fail" -eq 0 ]; then
-            for try in 1 2 3; do
-              gh workflow run run_market_pulse.yaml --ref main -f mode=live && exit 0
-              sleep 15
-            done
-            exit 1
+          prev=$(gh run list --workflow heartbeat.yaml --limit 30 \
+                   --json databaseId,createdAt,conclusion \
+                   --jq "[.[] | select(.databaseId < ${{ github.run_id }} and .conclusion != \"cancelled\")] | sort_by(.createdAt) | last | .createdAt // empty")
+          echo "Latest Market Pulse slot: $(date -u -d "@$slot" '+%Y-%m-%d %H:%M') UTC; previous heartbeat: ${prev:-none}"
+          if [ -z "$prev" ] || [ "$(date -u -d "$prev" +%s)" -lt "$slot" ]; then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "due=false" >> "$GITHUB_OUTPUT"
+            echo "Market Pulse already ran for this slot."
           fi
-          echo "Market Pulse isn't due yet."
 
-  next_heartbeat:
-    needs: start_bots
-    if: always() && needs.start_bots.outputs.timer_ready == 'true'
+      - name: Market Pulse (live)
+        if: steps.market_pulse.outputs.due == 'true'
+        continue-on-error: true
+        timeout-minutes: 15
+        run: uv run python market_pulse.py --mode live
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+
+  pause_1:
+    needs: run_bots
+    if: always() && needs.run_bots.outputs.pauses >= 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    environment: timer # its wait timer is the pause between heartbeats
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
+    environment: timer
     steps:
+      - uses: actions/checkout@v4
+        if: needs.run_bots.outputs.pauses == 1
+        with:
+          sparse-checkout: .github
       - name: Start the next heartbeat
-        run: |
-          # Safety: if the wait timer didn't actually make us wait, stop here
-          # rather than start heartbeats back to back.
-          created=$(gh api "repos/$GH_REPO/actions/runs/${{ github.run_id }}" --jq .created_at)
-          waited=$(( $(date -u +%s) - $(date -u -d "$created" +%s) ))
-          echo "This heartbeat started $waited seconds ago."
-          if [ "$waited" -lt 600 ]; then
-            echo "Less than 10 minutes since this heartbeat started, so the wait timer isn't working. Not chaining."
-            exit 0
-          fi
-          # Only one chain should run. If a newer heartbeat is already going,
-          # leave the chain to it.
-          newer=$(gh run list --workflow heartbeat.yaml --limit 50 --json databaseId,status \
-                    --jq "[.[] | select(.status != \"completed\" and .databaseId > ${{ github.run_id }})] | length")
-          if [ "$newer" -gt 0 ]; then
-            echo "A newer heartbeat is already running; leaving the chain to it."
-            exit 0
-          fi
-          for try in 1 2 3; do
-            gh workflow run heartbeat.yaml --ref main && exit 0
-            sleep 15
-          done
-          exit 1
+        if: needs.run_bots.outputs.pauses == 1
+        run: bash .github/scripts/next_heartbeat.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+
+  pause_2:
+    needs: [run_bots, pause_1]
+    if: always() && needs.pause_1.result == 'success' && needs.run_bots.outputs.pauses >= 2
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: timer
+    steps:
+      - uses: actions/checkout@v4
+        if: needs.run_bots.outputs.pauses == 2
+        with:
+          sparse-checkout: .github
+      - name: Start the next heartbeat
+        if: needs.run_bots.outputs.pauses == 2
+        run: bash .github/scripts/next_heartbeat.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+
+  pause_3:
+    needs: [run_bots, pause_2]
+    if: always() && needs.pause_2.result == 'success' && needs.run_bots.outputs.pauses >= 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: timer
+    steps:
+      - uses: actions/checkout@v4
+        if: needs.run_bots.outputs.pauses == 3
+        with:
+          sparse-checkout: .github
+      - name: Start the next heartbeat
+        if: needs.run_bots.outputs.pauses == 3
+        run: bash .github/scripts/next_heartbeat.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+
+  pause_4:
+    needs: [run_bots, pause_3]
+    if: always() && needs.pause_3.result == 'success' && needs.run_bots.outputs.pauses >= 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: timer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - name: Start the next heartbeat
+        run: bash .github/scripts/next_heartbeat.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}

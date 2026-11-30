@@ -12,8 +12,7 @@ on:
         default: dry_run
         type: choice
         options: [discover, backtest, dry_run, live]
-  schedule:
-    - cron: "12 5,11,17,23 * * *" # posts forecasts on open questions; the Heartbeat also starts these
+  # No schedule: the Heartbeat workflow runs live mode after each slot.
   push:
     branches: [main]
     paths:
