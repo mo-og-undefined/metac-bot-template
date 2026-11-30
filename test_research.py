@@ -119,10 +119,68 @@ def check_full_forecast(post_ids: list[int]) -> None:
             print(report.explanation[:1500])
 
 
+def list_free_models() -> None:
+    """Which free models OpenRouter offers right now, and whether the strong
+    ones answer. Then check that a fallback list (extra_body models) works."""
+    import os
+    import time
+
+    import litellm
+
+    data = httpx.get("https://openrouter.ai/api/v1/models", timeout=30).json()["data"]
+    free = sorted((m for m in data if m["id"].endswith(":free")), key=lambda m: m["id"])
+    print(f"{len(free)} free models:")
+    for m in free:
+        print(f"  {m['id']:<62} context={m.get('context_length')}")
+
+    key = os.environ["OPENROUTER_API_KEY"]
+    families = ("deepseek", "kimi", "qwen", "nemotron", "glm", "gpt-oss", "llama",
+                "gemini", "mistral", "grok", "minimax", "hermes")
+    candidates = [m["id"] for m in free if any(f in m["id"].lower() for f in families)]
+    print(f"\nPinging {len(candidates)} candidates:")
+    for model_id in candidates:
+        start = time.monotonic()
+        try:
+            r = httpx.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={"Authorization": f"Bearer {key}"},
+                json={
+                    "model": model_id,
+                    "messages": [{"role": "user", "content": "What is 17 + 25? Answer with the number only."}],
+                    "max_tokens": 400,
+                },
+                timeout=90,
+            )
+            body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+            answer = ""
+            if r.status_code == 200 and body.get("choices"):
+                answer = (body["choices"][0]["message"].get("content") or "").strip()[:40]
+            err = body.get("error", {}).get("message", "")[:80] if isinstance(body.get("error"), dict) else ""
+            print(f"  {model_id:<62} HTTP {r.status_code} {time.monotonic() - start:5.1f}s  {answer!r} {err}")
+        except Exception as e:  # noqa: BLE001
+            print(f"  {model_id:<62} failed: {e!r}"[:200])
+        time.sleep(4)
+
+    if candidates:
+        print("\nFallback-list test through litellm:")
+        first = candidates[0]
+        response = asyncio.run(
+            litellm.acompletion(
+                model=f"openrouter/{first}",
+                messages=[{"role": "user", "content": "Say hi."}],
+                extra_body={"models": [first, "openrouter/free"]},
+                max_tokens=200,
+            )
+        )
+        print(f"  asked for {first} (+ router fallback); answered by {response.model}")
+
+
 if __name__ == "__main__":
     import sys
 
-    if "--full" in sys.argv:
+    if "--list-free-models" in sys.argv:
+        list_free_models()
+    elif "--full" in sys.argv:
         ids = sys.argv[sys.argv.index("--full") + 1]
         check_full_forecast([int(i) for i in ids.split(",")])
     else:
