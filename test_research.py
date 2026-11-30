@@ -224,17 +224,49 @@ def probe_seasons() -> None:
 
 
 def gemini_quota() -> None:
-    """One Gemini request; print the answer or the full rate-limit error."""
+    """List the Gemini models this key can call, then send one tiny request to
+    each Flash or Pro model and print whether the free tier allows it."""
+    import json
+    import os
+    import re
+    import urllib.request
+
     import litellm
 
-    for model in ("gemini/gemini-3.6-flash", "gemini/gemini-3.8-flash"):
+    request = urllib.request.Request(
+        "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
+        headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        models = json.load(response)["models"]
+    names = sorted(
+        m["name"].removeprefix("models/")
+        for m in models
+        if "generateContent" in m.get("supportedGenerationMethods", [])
+    )
+    print("Models:", ", ".join(names))
+    skip = ("lite", "image", "tts", "audio", "live", "embedding", "robotics", "computer")
+    for name in names:
+        if not ("flash" in name or "pro" in name) or any(k in name for k in skip):
+            continue
         try:
-            r = asyncio.run(litellm.acompletion(
-                model=model, messages=[{"role": "user", "content": "Say OK."}], max_tokens=20))
-            print(f"{model}: OK -> {r.choices[0].message.content!r}")
+            asyncio.run(litellm.acompletion(
+                model=f"gemini/{name}",
+                messages=[{"role": "user", "content": "Say OK."}],
+                max_tokens=200,
+            ))
+            print(f"{name}: OK")
         except Exception as e:  # noqa: BLE001
-            print(f"{model}: {type(e).__name__}: {str(e)[:1500]}")
-
+            text = str(e)
+            limit = re.search(r"limit: (\d+)", text)
+            quota = re.search(r'"quotaId": "([^"]+)"', text)
+            status = re.search(r'"status": "([^"]+)"', text)
+            print(
+                f"{name}: {type(e).__name__} "
+                f"status={status.group(1) if status else '-'} "
+                f"limit={limit.group(1) if limit else '-'} "
+                f"quota={quota.group(1) if quota else '-'}"
+            )
 
 if __name__ == "__main__":
     import sys

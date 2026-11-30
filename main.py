@@ -49,6 +49,17 @@ dotenv.load_dotenv()
 logger = logging.getLogger(__name__)
 
 
+def _out_for_the_day(error: Exception) -> bool:
+    """True if a model error means the model won't work again today: its daily
+    free quota is used up ("PerDay" on Gemini, "per-day" on OpenRouter), it has
+    no free quota at all ("limit: 0"), or it doesn't exist."""
+    text = f"{type(error).__name__}: {error}"
+    return any(
+        marker in text
+        for marker in ("PerDay", "per day", "per-day", "limit: 0", "NotFoundError")
+    )
+
+
 class PacedLlm(GeneralLlm):
     """A GeneralLlm that spaces out requests across the whole bot.
 
@@ -61,6 +72,8 @@ class PacedLlm(GeneralLlm):
 
     PACE_SECONDS = 4.0  # at most 15 requests a minute
     _next_start = 0.0
+    # Models that have run out of free requests until their daily reset.
+    _out_for_today: set[str] = set()
 
     def __init__(
         self, model: str, fallback_models: list[str] | None = None, **kwargs
@@ -72,20 +85,32 @@ class PacedLlm(GeneralLlm):
     async def invoke(self, prompt, system_prompt=None):
         # If this model fails (after its own retries), try the next one in
         # the list, so a busy or rate-limited model never costs a forecast.
-        try:
-            return await super().invoke(prompt, system_prompt)
-        except Exception as e:  # noqa: BLE001
-            if not self._fallback_models:
-                raise
-            next_model, *rest = self._fallback_models
-            logger.info(
-                f"{self.model} failed ({type(e).__name__}: {str(e)[:300]}); "
-                f"retrying with {next_model}"
-            )
-            fallback = PacedLlm(
-                model=next_model, fallback_models=rest, **self._init_kwargs
-            )
-            return await fallback.invoke(prompt, system_prompt)
+        # A model that is out of free requests for the day (Gemini's free tier
+        # allows 20 a day per model) is skipped for the rest of the run rather
+        # than tried, and failed, on every request.
+        if self.model not in PacedLlm._out_for_today:
+            try:
+                return await super().invoke(prompt, system_prompt)
+            except Exception as e:  # noqa: BLE001
+                if _out_for_the_day(e) and self.model not in PacedLlm._out_for_today:
+                    PacedLlm._out_for_today.add(self.model)
+                    logger.info(
+                        f"{self.model} is out of free requests until its daily "
+                        "reset; skipping it for the rest of this run"
+                    )
+                if not self._fallback_models:
+                    raise
+                logger.info(
+                    f"{self.model} failed ({type(e).__name__}: {str(e)[:300]}); "
+                    f"retrying with {self._fallback_models[0]}"
+                )
+        elif not self._fallback_models:
+            raise RuntimeError(f"{self.model} is out of free requests for today")
+        next_model, *rest = self._fallback_models
+        fallback = PacedLlm(
+            model=next_model, fallback_models=rest, **self._init_kwargs
+        )
+        return await fallback.invoke(prompt, system_prompt)
 
     async def _mockable_direct_call_to_model(self, prompt):
         now = time.monotonic()
@@ -111,36 +136,39 @@ FREE_MODEL = "openrouter/openrouter/free"
 # (Sep 2026; GPT-4o = 0).
 STRONG_FREE_MODEL = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
 # Gemini 3.6 Flash is 4th on that leaderboard (12.7, ahead of GPT-5.6 Sol
-# High and Gemini 3.1 Pro), and free with a Google AI Studio key
-# (GEMINI_API_KEY) within Google's free-tier rate limits.
-GEMINI_MODEL = "gemini/gemini-3.6-flash"
+# High and Gemini 3.1 Pro) and Gemini 3.5 Flash is 14th (11.3). Both are free
+# with a Google AI Studio key (GEMINI_API_KEY), but only 20 requests a day
+# each (checked Nov 30 2026; the count resets at midnight Pacific time). The
+# Flash Lite models score far lower (0.3 to 1.9), below Nemotron, so they're
+# left out.
+GEMINI_MODELS = ["gemini/gemini-3.6-flash", "gemini/gemini-3.5-flash"]
 
 
 def free_model_llms() -> dict:
     """The models for each role, all free and paced to the rate limits.
 
-    Forecasts and the research summary use Gemini 3.6 Flash when a
-    GEMINI_API_KEY is set, falling back to Nemotron 3 Ultra and then the free
-    router. Parsing and summaries use Nemotron (saving Gemini's daily free
-    quota). The researcher stays a model name: run_research gives a named
-    model free news headlines and Wikipedia background (see free_news.py).
+    Forecasts use Gemini 3.6 Flash, then Gemini 3.5 Flash, when a
+    GEMINI_API_KEY is set, then Nemotron 3 Ultra and the free router. Gemini's
+    free tier allows only 20 requests a day per model, so everything else
+    (research summary, parsing, summaries) uses Nemotron, keeping Gemini for
+    the forecasts themselves: about 8 questions a day get Gemini forecasts.
+    The researcher stays a model name: run_research gives a named model free
+    news headlines and Wikipedia background (see free_news.py).
     """
-    if os.getenv("GEMINI_API_KEY"):
-        forecaster, forecaster_fallbacks = GEMINI_MODEL, [STRONG_FREE_MODEL, FREE_MODEL]
-    else:
-        forecaster, forecaster_fallbacks = STRONG_FREE_MODEL, [FREE_MODEL]
+    forecasters = (GEMINI_MODELS if os.getenv("GEMINI_API_KEY") else []) + [
+        STRONG_FREE_MODEL,
+        FREE_MODEL,
+    ]
     return {
         "default": PacedLlm(
-            model=forecaster,
-            fallback_models=forecaster_fallbacks,
+            model=forecasters[0],
+            fallback_models=forecasters[1:],
             temperature=0.3,
             timeout=180,
             allowed_tries=2,
         ),
         "summarizer": PacedLlm(model=STRONG_FREE_MODEL, fallback_models=[FREE_MODEL]),
-        # The research summary is one request per question; Gemini writes a
-        # better one, and it still leaves most of the free quota for forecasts.
-        "researcher": GEMINI_MODEL if os.getenv("GEMINI_API_KEY") else STRONG_FREE_MODEL,
+        "researcher": STRONG_FREE_MODEL,
         "parser": PacedLlm(model=STRONG_FREE_MODEL, fallback_models=[FREE_MODEL]),
     }
 
