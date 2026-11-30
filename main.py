@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -45,6 +46,47 @@ import free_news  # free news headlines for the research step (no API keys)
 
 dotenv.load_dotenv()
 logger = logging.getLogger(__name__)
+
+
+class PacedLlm(GeneralLlm):
+    """A GeneralLlm that spaces out requests across the whole bot.
+
+    OpenRouter allows 20 requests a minute on its free models. On Nov 30
+    MiniBench opened 11 questions at once, and forecasting them together ran
+    into that limit and lost a question. Every model call, retries included,
+    goes through _mockable_direct_call_to_model, so pacing it keeps the bot at
+    or under 60 / PACE_SECONDS requests a minute.
+    """
+
+    PACE_SECONDS = 4.0  # at most 15 requests a minute
+    _next_start = 0.0
+
+    async def _mockable_direct_call_to_model(self, prompt):
+        now = time.monotonic()
+        start = max(now, PacedLlm._next_start)
+        PacedLlm._next_start = start + PacedLlm.PACE_SECONDS
+        if start > now:
+            await asyncio.sleep(start - now)
+        return await super()._mockable_direct_call_to_model(prompt)
+
+
+FREE_MODEL = "openrouter/openrouter/free"
+
+
+def free_model_llms() -> dict:
+    """OpenRouter's free models for every role, paced to its rate limit.
+
+    The researcher stays a model name: run_research gives a named model free
+    news headlines (see free_news.py).
+    """
+    return {
+        "default": PacedLlm(
+            model=FREE_MODEL, temperature=0.3, timeout=120, allowed_tries=3
+        ),
+        "summarizer": PacedLlm(model=FREE_MODEL),
+        "researcher": FREE_MODEL,
+        "parser": PacedLlm(model=FREE_MODEL),
+    }
 
 
 class FallTemplateBot2026(ForecastBot):
@@ -126,7 +168,29 @@ class FallTemplateBot2026(ForecastBot):
         1  # Set this to whatever works for your search-provider/ai-model rate limits
     )
     _concurrency_limiter = asyncio.Semaphore(_max_concurrent_questions)
-    _structure_output_validation_samples = 2
+    # One parse per forecast: with the free models, a second parse that
+    # disagreed threw the whole forecast away, and it doubled the requests.
+    _structure_output_validation_samples = 1
+
+    async def forecast_questions(self, questions, return_exceptions=False):
+        """Forecast one question at a time, the soonest-closing first.
+
+        MiniBench opens ~10 questions at once, each closing 3 hours later. Run
+        all together they overran OpenRouter's rate limit, and on Nov 30 two
+        closed while still being worked on.
+        """
+
+        def closes(question):
+            if question.close_time is None:
+                return float("inf")
+            return question.close_time.timestamp()
+
+        reports = []
+        for question in sorted(questions, key=closes):
+            reports.extend(
+                await super().forecast_questions([question], return_exceptions)
+            )
+        return reports
 
     ##################################### RESEARCH #####################################
 
@@ -164,7 +228,7 @@ class FallTemplateBot2026(ForecastBot):
                 # A plain model can't browse, so give it free news headlines.
                 # Falls back to the model's own knowledge if nothing is found.
                 research = await free_news.research(
-                    question, self.get_llm("researcher", "llm"), prompt
+                    question, PacedLlm(model=researcher), prompt
                 )
             logger.info(f"Found Research for URL {question.page_url}:\n{research}")
             return research
@@ -713,8 +777,9 @@ if __name__ == "__main__":
     # Configure the bot. Every model slot uses OpenRouter's free-model router
     # ("openrouter/free"), so runs cost nothing per token. The account has
     # bought credits once, which lifts the free-request cap to 1,000 a day;
-    # five forecasts per question (the median is posted) is roughly 20-25
-    # requests per question, well inside that.
+    # five forecasts per question (the median is posted) is roughly 15
+    # requests per question, well inside that. PacedLlm keeps it under the
+    # 20-a-minute limit.
     # Removing the `llms=` block makes forecasting-tools fall back to paid models.
     template_bot = FallTemplateBot2026(
         research_reports_per_question=1,
@@ -724,17 +789,7 @@ if __name__ == "__main__":
         folder_to_save_reports_to=None,
         skip_previously_forecasted_questions=True,
         extra_metadata_in_explanation=True,
-        llms={
-            "default": GeneralLlm(
-                model="openrouter/openrouter/free",
-                temperature=0.3,
-                timeout=120,
-                allowed_tries=3,
-            ),
-            "summarizer": "openrouter/openrouter/free",
-            "researcher": "openrouter/openrouter/free",
-            "parser": "openrouter/openrouter/free",
-        },
+        llms=free_model_llms(),
     )
 
     # Per-mode tournament URL shown in the summary banner footer. These

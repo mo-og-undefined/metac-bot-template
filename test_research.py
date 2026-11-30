@@ -88,8 +88,12 @@ def check_open_windows() -> None:
             print(f"    {opened:%Y-%m-%d %H:%M} UTC: {len(batch)} question(s), open {hours:.1f} h")
 
 
-def check_full_forecast(post_id: int) -> None:
+def check_full_forecast(post_ids: list[int]) -> None:
     """Run the bot exactly as main.py configures it, but with posting off."""
+    import time
+
+    from main import free_model_llms
+
     bot = FallTemplateBot2026(
         research_reports_per_question=1,
         predictions_per_research_report=5,
@@ -98,30 +102,29 @@ def check_full_forecast(post_id: int) -> None:
         folder_to_save_reports_to=None,
         skip_previously_forecasted_questions=False,
         extra_metadata_in_explanation=True,
-        llms={
-            "default": GeneralLlm(
-                model="openrouter/openrouter/free",
-                temperature=0.3,
-                timeout=120,
-                allowed_tries=3,
-            ),
-            "summarizer": "openrouter/openrouter/free",
-            "researcher": "openrouter/openrouter/free",
-            "parser": "openrouter/openrouter/free",
-        },
+        llms=free_model_llms(),
     )
-    question = MetaculusClient().get_question_by_post_id(post_id)
-    report = asyncio.run(bot.forecast_question(question))
-    print("\n" + "=" * 100)
-    print(f"FULL FORECAST (not posted) for {post_id}: {question.question_text}")
-    print(report.explanation[:6000])
+    client = MetaculusClient()
+    questions = [client.get_question_by_post_id(post_id) for post_id in post_ids]
+    for question in questions:
+        print(f"{question.page_url} closes {question.close_time}")
+    start = time.monotonic()
+    reports = asyncio.run(bot.forecast_questions(questions, return_exceptions=True))
+    print(f"\n{len(questions)} questions in {(time.monotonic() - start) / 60:.1f} minutes")
+    for report in reports:
+        if isinstance(report, BaseException):
+            print(f"FAILED: {report!r}"[:400])
+        else:
+            print("=" * 100)
+            print(report.explanation[:1500])
 
 
 if __name__ == "__main__":
     import sys
 
     if "--full" in sys.argv:
-        check_full_forecast(int(sys.argv[sys.argv.index("--full") + 1]))
+        ids = sys.argv[sys.argv.index("--full") + 1]
+        check_full_forecast([int(i) for i in ids.split(",")])
     else:
         asyncio.run(check_sources())
         check_open_windows()

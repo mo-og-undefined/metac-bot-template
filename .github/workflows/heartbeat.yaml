@@ -36,7 +36,7 @@ permissions:
 jobs:
   run_bots:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 150
     outputs:
       pauses: ${{ steps.plan.outputs.pauses }}
     env:
@@ -96,7 +96,8 @@ jobs:
       - name: Tournament bot (Fall tournament + MiniBench)
         if: steps.plan.outputs.skip != 'true'
         continue-on-error: true
-        timeout-minutes: 30
+        # One question at a time; a fresh MiniBench batch of ~10 takes ~30-40 min.
+        timeout-minutes: 120
         run: uv run python main.py
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
