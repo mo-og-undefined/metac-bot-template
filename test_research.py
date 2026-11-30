@@ -175,10 +175,34 @@ def list_free_models() -> None:
         print(f"  asked for {first} (+ router fallback); answered by {response.model}")
 
 
+def list_model_prices() -> None:
+    """Prices of the strongest paid models on OpenRouter (USD per million tokens)."""
+    data = httpx.get("https://openrouter.ai/api/v1/models", timeout=30).json()["data"]
+    families = ("openai/gpt-5", "openai/o", "anthropic/claude", "google/gemini-3",
+                "deepseek/", "x-ai/grok", "qwen/qwen3", "moonshotai/kimi", "nvidia/nemotron",
+                "z-ai/glm", "minimax/")
+    rows = []
+    for m in data:
+        mid = m["id"]
+        if mid.endswith(":free") or not mid.startswith(families):
+            continue
+        pricing = m.get("pricing", {})
+        try:
+            prompt = float(pricing.get("prompt", 0)) * 1e6
+            completion = float(pricing.get("completion", 0)) * 1e6
+        except (TypeError, ValueError):
+            continue
+        rows.append((mid, prompt, completion, m.get("created", 0)))
+    for mid, prompt, completion, created in sorted(rows, key=lambda r: (r[0].split("/")[0], -r[3])):
+        print(f"  {mid:<55} in ${prompt:7.3f}/M  out ${completion:7.3f}/M")
+
+
 if __name__ == "__main__":
     import sys
 
-    if "--list-free-models" in sys.argv:
+    if "--prices" in sys.argv:
+        list_model_prices()
+    elif "--list-free-models" in sys.argv:
         list_free_models()
     elif "--full" in sys.argv:
         ids = sys.argv[sys.argv.index("--full") + 1]
