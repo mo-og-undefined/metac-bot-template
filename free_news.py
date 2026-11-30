@@ -217,7 +217,58 @@ def format_items(items: list[NewsItem]) -> str:
     return "\n".join(item.line() for item in items)
 
 
-def research_prompt(question, headlines: str) -> str:
+WIKI_API = "https://en.wikipedia.org/w/api.php"
+WIKI_ARTICLES = 2
+WIKI_CHARS = 1500
+
+
+async def wikipedia_background(queries: list[str]) -> list[tuple[str, str]]:
+    """Intro paragraphs of the Wikipedia articles that best match the queries.
+
+    A second, different kind of source: background facts and past numbers
+    (the base rates a forecaster starts from) that news headlines don't give.
+    Fails soft: returns [] on any problem.
+    """
+    titles: list[str] = []
+    try:
+        async with httpx.AsyncClient(
+            timeout=20, headers={"User-Agent": "metac-bot-template (forecasting bot)"}
+        ) as client:
+            for query in queries:
+                r = await client.get(
+                    WIKI_API,
+                    params={"action": "query", "list": "search", "srsearch": query,
+                            "srlimit": 2, "format": "json"},
+                )
+                for hit in r.json().get("query", {}).get("search", []):
+                    if hit["title"] not in titles:
+                        titles.append(hit["title"])
+                if len(titles) >= WIKI_ARTICLES:
+                    break
+            if not titles:
+                return []
+            r = await client.get(
+                WIKI_API,
+                params={"action": "query", "prop": "extracts", "exintro": 1,
+                        "explaintext": 1, "redirects": 1, "format": "json",
+                        "titles": "|".join(titles[:WIKI_ARTICLES])},
+            )
+            pages = r.json().get("query", {}).get("pages", {}).values()
+            return [
+                (page["title"], re.sub(r"\s+", " ", page.get("extract", ""))[:WIKI_CHARS])
+                for page in pages
+                if page.get("extract")
+            ]
+    except Exception as e:  # noqa: BLE001
+        logger.info(f"Wikipedia lookup failed: {e!r}")
+        return []
+
+
+def format_background(articles: list[tuple[str, str]]) -> str:
+    return "\n".join(f"- {title}: {extract}" for title, extract in articles)
+
+
+def research_prompt(question, headlines: str, wiki_background: str = "") -> str:
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     background = (question.background_info or "")[:2500]
     return (
@@ -238,6 +289,12 @@ def research_prompt(question, headlines: str) -> str:
         f"{question.fine_print or ''}\n\n"
         f"Background:\n{background}\n\n"
         f"News headlines (newest first):\n{headlines}\n"
+        + (
+            "\nBackground from Wikipedia (for context and past numbers, "
+            f"which may be out of date):\n{wiki_background}\n"
+            if wiki_background
+            else ""
+        )
     )
 
 
@@ -248,9 +305,12 @@ async def research(question, llm, fallback_prompt: str) -> str:
     (what the template did before), using fallback_prompt.
     """
     queries: list[str] = []
+    articles: list[tuple[str, str]] = []
     try:
         queries = await make_queries(question.question_text, llm)
-        items = await search_news(queries)
+        items, articles = await asyncio.gather(
+            search_news(queries), wikipedia_background(queries)
+        )
     except Exception as e:  # noqa: BLE001 - never let search break a forecast
         logger.info(f"News search failed for {question.page_url}: {e!r}")
         items = []
@@ -262,11 +322,12 @@ async def research(question, llm, fallback_prompt: str) -> str:
         return await llm.invoke(fallback_prompt)
 
     logger.info(
-        f"News search for {question.page_url}: {len(items)} headlines "
-        f"from queries {queries}"
+        f"News search for {question.page_url}: {len(items)} headlines, "
+        f"{len(articles)} Wikipedia articles, from queries {queries}"
     )
     headlines = format_items(items)
-    summary = await llm.invoke(research_prompt(question, headlines))
+    background = format_background(articles)
+    summary = await llm.invoke(research_prompt(question, headlines, background))
     return (
         f"{summary}\n\n"
         f"#### News headlines found by search (newest first)\n{headlines}"

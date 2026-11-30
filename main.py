@@ -118,11 +118,11 @@ GEMINI_MODEL = "gemini/gemini-3.6-flash"
 def free_model_llms() -> dict:
     """The models for each role, all free and paced to the rate limits.
 
-    Forecasts use Gemini 3.6 Flash when a GEMINI_API_KEY is set, falling back
-    to Nemotron 3 Ultra and then the free router. Research and parsing use
-    Nemotron (saving Gemini's daily free quota for the forecasts). The
-    researcher stays a model name: run_research gives a named model free news
-    headlines (see free_news.py).
+    Forecasts and the research summary use Gemini 3.6 Flash when a
+    GEMINI_API_KEY is set, falling back to Nemotron 3 Ultra and then the free
+    router. Parsing and summaries use Nemotron (saving Gemini's daily free
+    quota). The researcher stays a model name: run_research gives a named
+    model free news headlines and Wikipedia background (see free_news.py).
     """
     if os.getenv("GEMINI_API_KEY"):
         forecaster, forecaster_fallbacks = GEMINI_MODEL, [STRONG_FREE_MODEL, FREE_MODEL]
@@ -137,7 +137,9 @@ def free_model_llms() -> dict:
             allowed_tries=2,
         ),
         "summarizer": PacedLlm(model=STRONG_FREE_MODEL, fallback_models=[FREE_MODEL]),
-        "researcher": STRONG_FREE_MODEL,
+        # The research summary is one request per question; Gemini writes a
+        # better one, and it still leaves most of the free quota for forecasts.
+        "researcher": GEMINI_MODEL if os.getenv("GEMINI_API_KEY") else STRONG_FREE_MODEL,
         "parser": PacedLlm(model=STRONG_FREE_MODEL, fallback_models=[FREE_MODEL]),
     }
 
@@ -296,7 +298,12 @@ class FallTemplateBot2026(ForecastBot):
                 # Falls back to the model's own knowledge if nothing is found.
                 research = await free_news.research(
                     question,
-                    PacedLlm(model=researcher, fallback_models=[FREE_MODEL]),
+                    PacedLlm(
+                        model=researcher,
+                        fallback_models=[
+                            m for m in (STRONG_FREE_MODEL, FREE_MODEL) if m != researcher
+                        ],
+                    ),
                     prompt,
                 )
             logger.info(f"Found Research for URL {question.page_url}:\n{research}")
