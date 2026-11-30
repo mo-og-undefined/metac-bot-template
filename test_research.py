@@ -10,7 +10,7 @@
 import asyncio
 import logging
 import statistics
-from datetime import timezone
+from datetime import datetime, timezone
 
 import httpx
 from forecasting_tools import GeneralLlm, MetaculusClient
@@ -197,10 +197,38 @@ def list_model_prices() -> None:
         print(f"  {mid:<55} in ${prompt:7.3f}/M  out ${completion:7.3f}/M")
 
 
+def probe_seasons() -> None:
+    """Which FutureEval season tournaments exist, and how many questions each has."""
+    from main import seasonal_tournament_slugs
+
+    client = MetaculusClient()
+    slugs = ["summer-futureeval-2026", "fall-futureeval-2026",
+             "spring-futureeval-2027", "summer-futureeval-2027"]
+    print("Slugs the bot will try now:", seasonal_tournament_slugs(datetime.now(timezone.utc)))
+    for slug in seasonal_tournament_slugs(datetime.now(timezone.utc)) + ["minibench"]:
+        try:  # exactly what main.py's tournament mode calls
+            n = len(client.get_all_open_questions_from_tournament(slug))
+            print(f"  get_all_open_questions_from_tournament({slug!r}): {n}")
+        except Exception as e:  # noqa: BLE001
+            print(f"  get_all_open_questions_from_tournament({slug!r}): error {type(e).__name__}")
+    for slug in slugs:
+        for statuses in (["open"], ["upcoming"], ["closed", "resolved"]):
+            api_filter = ApiFilter(allowed_tournaments=[slug], allowed_statuses=statuses)
+            try:
+                questions = asyncio.run(
+                    client.get_questions_matching_filter(api_filter, num_questions=5)
+                )
+                print(f"  {slug:<26} {'/'.join(statuses):<16} {len(questions)} question(s)")
+            except Exception as e:  # noqa: BLE001
+                print(f"  {slug:<26} {'/'.join(statuses):<16} error {type(e).__name__}: {str(e)[:120]}")
+
+
 if __name__ == "__main__":
     import sys
 
-    if "--prices" in sys.argv:
+    if "--seasons" in sys.argv:
+        probe_seasons()
+    elif "--prices" in sys.argv:
         list_model_prices()
     elif "--list-free-models" in sys.argv:
         list_free_models()

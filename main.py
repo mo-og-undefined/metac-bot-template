@@ -142,6 +142,20 @@ def free_model_llms() -> dict:
     }
 
 
+def seasonal_tournament_slugs(now: datetime) -> list[str]:
+    """Last, this and next FutureEval season, e.g. in December 2026:
+    summer-futureeval-2026, fall-futureeval-2026, spring-futureeval-2027.
+    Seasons: Spring Jan-Apr, Summer May-Aug, Fall Sep-Dec."""
+    seasons = ["spring", "summer", "fall"]
+    index = (now.month - 1) // 4
+    slugs = []
+    for offset in (-1, 0, 1):
+        i = index + offset
+        year = now.year + (i // 3)
+        slugs.append(f"{seasons[i % 3]}-futureeval-{year}")
+    return slugs
+
+
 class FallTemplateBot2026(ForecastBot):
     """
     This is the template bot for the Fall 2026 FutureEval Bot Tournament.
@@ -861,17 +875,23 @@ if __name__ == "__main__":
     # summary printers below.
     client = MetaculusClient()
     if run_mode == "tournament":
-        seasonal_tournament_reports = asyncio.run(
-            template_bot.forecast_on_tournament(
-                client.CURRENT_AI_COMPETITION_ID, return_exceptions=True
-            )
-        )
-        minibench_reports = asyncio.run(
-            template_bot.forecast_on_tournament(
-                client.CURRENT_MINIBENCH_ID, return_exceptions=True
-            )
-        )
-        forecast_reports = seasonal_tournament_reports + minibench_reports
+        # The seasonal tournament changes three times a year. Rather than wait
+        # for a library update, try last, this and next season by Metaculus's
+        # slug pattern ("fall-futureeval-2026"), so a new season is picked up
+        # on its first day. A season that doesn't exist yet just errors and is
+        # skipped. MiniBench keeps the same slug all year.
+        forecast_reports = []
+        for tournament in seasonal_tournament_slugs(datetime.now(timezone.utc)) + [
+            client.CURRENT_MINIBENCH_ID
+        ]:
+            try:
+                forecast_reports += asyncio.run(
+                    template_bot.forecast_on_tournament(
+                        tournament, return_exceptions=True
+                    )
+                )
+            except Exception as e:  # noqa: BLE001 - e.g. a season not created yet
+                logger.info(f"Skipping tournament {tournament}: {type(e).__name__}")
     elif run_mode == "metaculus_cup":
         # The Metaculus Cup may be uninitialized near the start of a season
         # (Jan/May/Sep). MetaculusClient.ACX_2025_TOURNAMENT = 32564 and
