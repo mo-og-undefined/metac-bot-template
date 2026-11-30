@@ -69,6 +69,13 @@ class PacedLlm(GeneralLlm):
             await asyncio.sleep(start - now)
         return await super()._mockable_direct_call_to_model(prompt)
 
+    async def _call_litellm(self, prompt):
+        # The free router picks a different model each time; log which, so we
+        # can see whether pinning stronger free models would be worth it.
+        response = await super()._call_litellm(prompt)
+        logger.info(f"Free model used: {getattr(response, 'model', 'unknown')}")
+        return response
+
 
 FREE_MODEL = "openrouter/openrouter/free"
 
