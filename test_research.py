@@ -261,11 +261,13 @@ def gemini_quota() -> None:
             limit = re.search(r"limit: (\d+)", text)
             quota = re.search(r'"quotaId": "([^"]+)"', text)
             status = re.search(r'"status": "([^"]+)"', text)
+            counted_as = re.search(r'"quotaDimensions": \{[^}]*"model": "([^"]+)"', text)
             print(
                 f"{name}: {type(e).__name__} "
                 f"status={status.group(1) if status else '-'} "
                 f"limit={limit.group(1) if limit else '-'} "
-                f"quota={quota.group(1) if quota else '-'}"
+                f"quota={quota.group(1) if quota else '-'} "
+                f"counted_as={counted_as.group(1) if counted_as else '-'}"
             )
 
 if __name__ == "__main__":
