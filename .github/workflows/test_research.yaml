@@ -31,7 +31,7 @@ jobs:
       - name: Run checks
         # A full forecast exactly as main.py runs it, on a question the bot has
         # already forecast, with posting turned off.
-        run: uv run python test_research.py --prices
+        run: uv run python test_research.py --full 46771,46762,46846
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
