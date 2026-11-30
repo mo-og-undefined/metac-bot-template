@@ -223,10 +223,25 @@ def probe_seasons() -> None:
                 print(f"  {slug:<26} {'/'.join(statuses):<16} error {type(e).__name__}: {str(e)[:120]}")
 
 
+def gemini_quota() -> None:
+    """One Gemini request; print the answer or the full rate-limit error."""
+    import litellm
+
+    for model in ("gemini/gemini-3.6-flash", "gemini/gemini-3.8-flash"):
+        try:
+            r = asyncio.run(litellm.acompletion(
+                model=model, messages=[{"role": "user", "content": "Say OK."}], max_tokens=20))
+            print(f"{model}: OK -> {r.choices[0].message.content!r}")
+        except Exception as e:  # noqa: BLE001
+            print(f"{model}: {type(e).__name__}: {str(e)[:1500]}")
+
+
 if __name__ == "__main__":
     import sys
 
-    if "--seasons" in sys.argv:
+    if "--gemini-quota" in sys.argv:
+        gemini_quota()
+    elif "--seasons" in sys.argv:
         probe_seasons()
     elif "--prices" in sys.argv:
         list_model_prices()

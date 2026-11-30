@@ -79,7 +79,8 @@ class PacedLlm(GeneralLlm):
                 raise
             next_model, *rest = self._fallback_models
             logger.info(
-                f"{self.model} failed ({type(e).__name__}); retrying with {next_model}"
+                f"{self.model} failed ({type(e).__name__}: {str(e)[:300]}); "
+                f"retrying with {next_model}"
             )
             fallback = PacedLlm(
                 model=next_model, fallback_models=rest, **self._init_kwargs
