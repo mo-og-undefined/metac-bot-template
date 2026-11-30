@@ -507,6 +507,9 @@ def build_forecast(q, plan: Plan, as_of: date) -> tuple[Forecast, date, date]:
     return f, start, end
 
 
+UNIFORM_MIX = 0.002  # share of probability spread evenly over the range
+
+
 def to_cdf(samples: np.ndarray, q) -> list[float]:
     """Metaculus-ready CDF: evaluate the simulated distribution on the question's grid,
     then apply Metaculus's standardisation (minimum slope, open-bound mass, max bin)."""
@@ -528,9 +531,16 @@ def to_cdf(samples: np.ndarray, q) -> list[float]:
     bandwidth = 0.5 * (hi - lo) / (n - 1)
     jittered = samples + bandwidth * np.random.default_rng(0).standard_normal(len(samples))
     raw = np.searchsorted(np.sort(jittered), grid, side="right") / len(jittered)
+    # Mix in a sliver of uniform probability so the CDF climbs a little faster
+    # than Metaculus's minimum slope everywhere. Standardisation alone lands
+    # exactly on the minimum, which a 301-bin question rejected on Nov 30
+    # ("must be increasing by at least 3.3223e-05", we had 3.32225e-05).
+    raw = (1 - UNIFORM_MIX) * raw + UNIFORM_MIX * np.linspace(0, 1, n)
     cdf = helper._standardize_cdf(raw.astype(float))
-    if not (all(0 <= c <= 1 for c in cdf) and all(x <= y for x, y in zip(cdf, cdf[1:]))):
-        raise RuntimeError("CDF failed validation")
+    min_step = 0.01 / (n - 1)
+    steps = np.diff(cdf)
+    if not (all(0 <= c <= 1 for c in cdf) and steps.min() >= 1.01 * min_step):
+        raise RuntimeError(f"CDF failed validation (smallest step {steps.min():.4g})")
     return cdf
 
 
@@ -599,7 +609,12 @@ def run_forecasts(post: bool) -> None:
               f"{describe(f.samples)} | bounds [{q.lower_bound}, {q.upper_bound}]")
         print(f"   {f.notes}")
         if post and is_open:
-            client.post_numeric_question_prediction(q.id_of_question, cdf)
+            try:
+                client.post_numeric_question_prediction(q.id_of_question, cdf)
+            except Exception as e:  # noqa: BLE001 - one bad question mustn't stop the rest
+                failed += 1
+                print(f"   POST FAILED: {type(e).__name__}: {str(e)[:300]}")
+                continue
             if not q.already_forecasted:
                 comment = ("Forecast from a statistical model of daily market moves (no AI model). "
                            f"{f.notes} Forecast: {describe(f.samples)}. Updated daily.")
