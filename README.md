@@ -6,7 +6,14 @@
 > no LLM involved. Four times a day (via the Heartbeat) it posts updated forecasts on open
 > questions; a push only backtests and dry-runs. On 265 resolved Market Pulse questions (2025 Q3 to 2026 Q4) its 80%
 > intervals contained the outcome 80% of the time. The main bot (`main.py`) runs on
-> OpenRouter's free models.
+> free models. Forecasts come from Gemini 3.6 Flash (4th on FutureEval's model leaderboard;
+> free with the `GEMINI_API_KEY` secret but only 20 requests a day, reset at midnight Pacific,
+> so the bot makes 3 forecasts per question rather than 5 and about 6 questions a day get
+> Gemini), then Nemotron 3 Ultra on OpenRouter (35th). Research, parsing and summaries use
+> Nemotron. Google counts `gemini-3.5-flash` against 3.6 Flash's quota, so it adds nothing.
+> Gemini 3.7 and 3.8 Flash have their own quotas but no FutureEval score yet and were
+> overloaded for free users on Nov 30 2026 (Gemini 3 Flash, 43rd, scores below Nemotron):
+> worth adding to `GEMINI_MODELS` in `main.py` once FutureEval scores them well.
 >
 > **How the bots get started.** GitHub's own timer was slow to fire on this account, and
 > tournament questions are only open for 3 hours, so the `Heartbeat` workflow runs the bots
@@ -20,8 +27,8 @@
 > change a file in `.github/run-now/` and push, or run `Heartbeat` from the Actions tab.
 >
 > **Research.** The free models can't browse, so `free_news.py` gives them dated headlines
-> from Google News and Bing News search (free, no keys). `Test research (no posting)` checks
-> it without posting anything.
+> from Google News and Bing News search, plus the opening of the two most relevant Wikipedia
+> articles (free, no keys). `Test research (no posting)` checks it without posting anything.
 
 This repository contains a simple bot meant to get you started with creating your own bot for the AI Forecasting Tournament. Go to https://www.metaculus.com/futureeval/participate/ for more info and tournament rules (and then go to the  "Getting Started" section of our [resources](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#want-to-join-the-ai-forecasting-benchmark) page).
 

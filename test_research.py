@@ -96,7 +96,7 @@ def check_full_forecast(post_ids: list[int]) -> None:
 
     bot = FallTemplateBot2026(
         research_reports_per_question=1,
-        predictions_per_research_report=5,
+        predictions_per_research_report=3,
         use_research_summary_to_forecast=False,
         publish_reports_to_metaculus=False,
         folder_to_save_reports_to=None,

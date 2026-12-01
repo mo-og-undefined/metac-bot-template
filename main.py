@@ -136,24 +136,25 @@ FREE_MODEL = "openrouter/openrouter/free"
 # (Sep 2026; GPT-4o = 0).
 STRONG_FREE_MODEL = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
 # Gemini 3.6 Flash is 4th on that leaderboard (12.7, ahead of GPT-5.6 Sol
-# High and Gemini 3.1 Pro) and Gemini 3.5 Flash is 14th (11.3). Both are free
-# with a Google AI Studio key (GEMINI_API_KEY), but only 20 requests a day
-# each (checked Nov 30 2026; the count resets at midnight Pacific time). The
-# Flash Lite models score far lower (0.3 to 1.9), below Nemotron, so they're
-# left out.
-GEMINI_MODELS = ["gemini/gemini-3.6-flash", "gemini/gemini-3.5-flash"]
+# High and Gemini 3.1 Pro), and free with a Google AI Studio key
+# (GEMINI_API_KEY), but only 20 requests a day (checked Nov 30 2026; the count
+# resets at midnight Pacific time). Google counts gemini-3.5-flash against
+# 3.6 Flash's quota, so listing it adds nothing. Gemini 3.7 and 3.8 Flash have
+# their own quotas but no FutureEval score yet, and were overloaded for free
+# users on Nov 30; Gemini 3 Flash and the Flash Lite models score below
+# Nemotron. Add more models here, best first, as FutureEval scores them.
+GEMINI_MODELS = ["gemini/gemini-3.6-flash"]
 
 
 def free_model_llms() -> dict:
     """The models for each role, all free and paced to the rate limits.
 
-    Forecasts use Gemini 3.6 Flash, then Gemini 3.5 Flash, when a
-    GEMINI_API_KEY is set, then Nemotron 3 Ultra and the free router. Gemini's
-    free tier allows only 20 requests a day per model, so everything else
-    (research summary, parsing, summaries) uses Nemotron, keeping Gemini for
-    the forecasts themselves: about 8 questions a day get Gemini forecasts.
-    The researcher stays a model name: run_research gives a named model free
-    news headlines and Wikipedia background (see free_news.py).
+    Forecasts use Gemini 3.6 Flash when a GEMINI_API_KEY is set, then
+    Nemotron 3 Ultra and the free router. Gemini's free tier allows only 20
+    requests a day, so everything else (research summary, parsing, summaries)
+    uses Nemotron, keeping Gemini for the forecasts themselves. The researcher
+    stays a model name: run_research gives a named model free news headlines
+    and Wikipedia background (see free_news.py).
     """
     forecasters = (GEMINI_MODELS if os.getenv("GEMINI_API_KEY") else []) + [
         STRONG_FREE_MODEL,
@@ -888,7 +889,10 @@ if __name__ == "__main__":
     # Removing the `llms=` block makes forecasting-tools fall back to paid models.
     template_bot = FallTemplateBot2026(
         research_reports_per_question=1,
-        predictions_per_research_report=5,
+        # 3 forecasts per question (median taken) rather than 5: Gemini's
+        # 20 free requests a day then cover about 6 questions instead of 4,
+        # which matters more than 2 extra samples of the same model.
+        predictions_per_research_report=3,
         use_research_summary_to_forecast=False,
         publish_reports_to_metaculus=publish_to_metaculus,
         folder_to_save_reports_to=None,
