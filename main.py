@@ -90,7 +90,7 @@ class PacedLlm(GeneralLlm):
         # than tried, and failed, on every request.
         if self.model not in PacedLlm._out_for_today:
             try:
-                return await super().invoke(prompt, system_prompt)
+                return await self._invoke_riding_out_busy_spells(prompt, system_prompt)
             except Exception as e:  # noqa: BLE001
                 if _out_for_the_day(e) and self.model not in PacedLlm._out_for_today:
                     PacedLlm._out_for_today.add(self.model)
@@ -111,6 +111,23 @@ class PacedLlm(GeneralLlm):
             model=next_model, fallback_models=rest, **self._init_kwargs
         )
         return await fallback.invoke(prompt, system_prompt)
+
+    BUSY_WAIT_SECONDS = 45
+
+    async def _invoke_riding_out_busy_spells(self, prompt, system_prompt):
+        # Gemini sometimes answers 503 "high demand" for a minute or so (2 of 6
+        # forecasts fell back to Nemotron that way on Dec 2-3). One more try
+        # after a pause usually keeps the forecast on the better model.
+        try:
+            return await super().invoke(prompt, system_prompt)
+        except Exception as e:  # noqa: BLE001
+            if "ServiceUnavailable" not in type(e).__name__:
+                raise
+            logger.info(
+                f"{self.model} is busy (503); trying again in {self.BUSY_WAIT_SECONDS}s"
+            )
+            await asyncio.sleep(self.BUSY_WAIT_SECONDS)
+            return await super().invoke(prompt, system_prompt)
 
     async def _mockable_direct_call_to_model(self, prompt):
         now = time.monotonic()

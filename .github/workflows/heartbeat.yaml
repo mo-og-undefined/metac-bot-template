@@ -77,6 +77,21 @@ jobs:
             gh run cancel ${{ github.run_id }} || true
           fi
 
+      - name: Tell Healthchecks this heartbeat started
+        if: steps.plan.outputs.skip != 'true'
+        # Optional alarm: with the HEALTHCHECK_URL secret set, healthchecks.io
+        # emails Mohammed if these pings stop (the chain broke or GitHub paused
+        # the workflows) or a bot step fails. Without the secret this does nothing.
+        env:
+          HC_URL: ${{ secrets.HEALTHCHECK_URL }}
+        run: |
+          url=$(printf '%s' "$HC_URL" | tr -d '[:space:]')
+          if [ -n "$url" ]; then
+            curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "heartbeat started" "$url" || true
+          else
+            echo "No HEALTHCHECK_URL secret, so no ping."
+          fi
+
       - name: Check out repository
         if: steps.plan.outputs.skip != 'true'
         uses: actions/checkout@v4
@@ -94,6 +109,7 @@ jobs:
         run: uv sync --locked
 
       - name: Tournament bot (Fall tournament + MiniBench)
+        id: tournament
         if: steps.plan.outputs.skip != 'true'
         continue-on-error: true
         # One question at a time; a fresh MiniBench batch of ~10 takes ~30-40 min.
@@ -135,12 +151,29 @@ jobs:
           fi
 
       - name: Market Pulse (live)
+        id: market_pulse_live
         if: steps.market_pulse.outputs.due == 'true'
         continue-on-error: true
         timeout-minutes: 15
         run: uv run python market_pulse.py --mode live
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+
+      - name: Tell Healthchecks how the bots did
+        if: always() && steps.plan.outputs.skip != 'true'
+        env:
+          HC_URL: ${{ secrets.HEALTHCHECK_URL }}
+          TOURNAMENT: ${{ steps.tournament.outcome }}
+          MARKET_PULSE: ${{ steps.market_pulse_live.outcome }}
+        run: |
+          url=$(printf '%s' "$HC_URL" | tr -d '[:space:]')
+          if [ -z "$url" ]; then echo "No HEALTHCHECK_URL secret, so no ping."; exit 0; fi
+          summary="tournament bot: ${TOURNAMENT:-not run}; Market Pulse: ${MARKET_PULSE:-not due}"
+          echo "$summary"
+          case "$TOURNAMENT $MARKET_PULSE" in
+            *failure*|*cancelled*) url="$url/fail" ;;
+          esac
+          curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "$summary" "$url" || true
 
   pause_1:
     needs: run_bots
