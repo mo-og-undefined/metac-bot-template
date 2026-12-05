@@ -270,10 +270,52 @@ def gemini_quota() -> None:
                 f"counted_as={counted_as.group(1) if counted_as else '-'}"
             )
 
+def tournament_activity() -> None:
+    """Questions each tournament opened in the last 10 days, and which ones the
+    bot forecast (Metaculus reports our forecasts back), to spot misses."""
+    from collections import Counter
+    from datetime import timedelta
+
+    client = MetaculusClient()
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=10)
+    for slug in ["minibench", "fall-futureeval-2026"]:
+        api_filter = ApiFilter(
+            allowed_tournaments=[slug],
+            allowed_statuses=["open", "closed", "resolved", "upcoming"],
+            open_time_gt=since,
+        )
+        try:
+            questions = asyncio.run(client.get_questions_matching_filter(
+                api_filter, num_questions=300, error_if_question_target_missed=False))
+        except Exception as e:  # noqa: BLE001
+            print(f"== {slug}: error {type(e).__name__}: {str(e)[:200]}")
+            continue
+        def t(d):
+            return d.astimezone(timezone.utc).strftime("%m-%d %H:%M") if d else "?"
+        opened = [q for q in questions if q.open_time and q.open_time <= now]
+        upcoming = sorted((q for q in questions if q.open_time and q.open_time > now), key=lambda q: q.open_time)
+        done = [q for q in opened if q.already_forecasted]
+        print(f"== {slug}: {len(opened)} opened since {since:%m-%d}, bot forecast {len(done)}; "
+              f"{len(upcoming)} upcoming" + (f", first opens {t(upcoming[0].open_time)} UTC" if upcoming else ""))
+        by_day = Counter(q.open_time.astimezone(timezone.utc).strftime("%m-%d") for q in opened)
+        by_day_done = Counter(q.open_time.astimezone(timezone.utc).strftime("%m-%d") for q in done)
+        print("   opened/forecast by day: " + ", ".join(f"{d} {by_day[d]}/{by_day_done[d]}" for d in sorted(by_day)))
+        windows = sorted(((q.close_time - q.open_time).total_seconds() / 3600) for q in opened if q.close_time)
+        if windows:
+            print(f"   open window hours: min {windows[0]:.1f}, median {windows[len(windows)//2]:.1f}")
+        missed = sorted((q for q in opened if not q.already_forecasted), key=lambda q: q.open_time)
+        for q in missed[:15]:
+            print(f"   MISSED q{q.id_of_question} open {t(q.open_time)} close {t(q.close_time)} "
+                  f"{q.state.value if q.state else '?'} {q.question_text[:50]}")
+
+
 if __name__ == "__main__":
     import sys
 
-    if "--gemini-quota" in sys.argv:
+    if "--tournament-activity" in sys.argv:
+        tournament_activity()
+    elif "--gemini-quota" in sys.argv:
         gemini_quota()
     elif "--seasons" in sys.argv:
         probe_seasons()
