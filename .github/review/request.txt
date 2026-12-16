@@ -1,3 +1,3 @@
 # One line per review request: <tournament slug or id> <note>. The last line is used.
 33204 MiniBench round of Nov 30 2026
-2026-12-16T11:29Z 33204 MiniBench round of Nov 30 2026, with all reports
+33204 MiniBench round of Nov 30 2026, all reports (2026-12-16T11:29Z)
