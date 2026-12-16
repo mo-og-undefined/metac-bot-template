@@ -102,3 +102,9 @@ Reviewed 16 Dec 2026 with `bot-review` (workflow "Review bot (read-only)"). Bot:
 
 Already done: paid Gemini top-up (covers burst days), one readable forecast is enough to
 post (the Dec 14 loss), and the run chain is steady (the 30 Nov misses).
+
+**Status, 16 Dec:** suggestions 1, 2 and 3 are in (commits 593cb8a and b8ac719 onwards):
+the new instructions, and a Yahoo Finance block in research (`market_data.py`). Checked on
+one open question of each type in bot-testing-area: all four forecast and parsed. Judge them
+on the next MiniBench round (late December) and the Spring tournament, by re-running this
+review with `.github/review/request.txt`.
