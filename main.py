@@ -187,6 +187,12 @@ FREE_MODEL = "openrouter/openrouter/free"
 # Nemotron 3 Ultra scores 7.9 on Metaculus's FutureEval model leaderboard
 # (Sep 2026; GPT-4o = 0).
 STRONG_FREE_MODEL = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+# Backup for the Nemotron roles, free on the Google key with its own (large)
+# quota. When Nemotron Ultra timed out for half an hour on Dec 16, the free
+# router behind it handed requests to whatever free model it picked, down to a
+# 1.7B one; Gemma 4 31B is a steadier second choice (FutureEval 3.3: fine for
+# summaries and parsing, last resort for forecasts).
+BACKUP_FREE_MODEL = "gemini/gemma-4-31b-it"
 # Gemini 3.6 Flash is 4th on that leaderboard (12.7, ahead of GPT-5.6 Sol
 # High and Gemini 3.1 Pro), and free with a Google AI Studio key
 # (GEMINI_API_KEY), but only 20 requests a day (checked Nov 30 2026; the count
@@ -249,12 +255,17 @@ def paid_gemini_allowed() -> bool:
     return True
 
 
+def backup_free_models() -> list[str]:
+    """Gemma 4 31B on the Google key, if there is one."""
+    return [BACKUP_FREE_MODEL] if os.getenv("GEMINI_API_KEY") else []
+
+
 def free_model_llms() -> dict:
     """The models for each role, all free and paced to the rate limits.
 
     Forecasts use Gemini 3.6 Flash: free (GEMINI_API_KEY) while its 20 a day
     last, then paid through OpenRouter within PAID_BUDGET_USD, then Nemotron 3
-    Ultra and the free router. Everything else (research summary, parsing,
+    Ultra, Gemma 4 31B (Google key) and the free router. Everything else (research summary, parsing,
     summaries) uses Nemotron, keeping Gemini for the forecasts themselves. The researcher
     stays a model name: run_research gives a named model free news headlines
     and Wikipedia background (see free_news.py).
@@ -262,7 +273,7 @@ def free_model_llms() -> dict:
     forecasters = (
         (GEMINI_MODELS if os.getenv("GEMINI_API_KEY") else [])
         + ([PAID_GEMINI_MODEL] if paid_gemini_allowed() else [])
-        + [STRONG_FREE_MODEL, FREE_MODEL]
+        + [STRONG_FREE_MODEL, *backup_free_models(), FREE_MODEL]
     )
     return {
         "default": PacedLlm(
@@ -273,11 +284,13 @@ def free_model_llms() -> dict:
             allowed_tries=2,
         ),
         "summarizer": PacedLlm(
-            model=STRONG_FREE_MODEL, fallback_models=[FREE_MODEL], timeout=120, allowed_tries=2
+            model=STRONG_FREE_MODEL, fallback_models=[*backup_free_models(), FREE_MODEL],
+            timeout=120, allowed_tries=2
         ),
         "researcher": STRONG_FREE_MODEL,
         "parser": PacedLlm(
-            model=STRONG_FREE_MODEL, fallback_models=[FREE_MODEL], timeout=120, allowed_tries=2
+            model=STRONG_FREE_MODEL, fallback_models=[*backup_free_models(), FREE_MODEL],
+            timeout=120, allowed_tries=2
         ),
     }
 
@@ -439,7 +452,8 @@ class FallTemplateBot2026(ForecastBot):
                     PacedLlm(
                         model=researcher,
                         fallback_models=[
-                            m for m in (STRONG_FREE_MODEL, FREE_MODEL) if m != researcher
+                            m for m in (STRONG_FREE_MODEL, *backup_free_models(), FREE_MODEL)
+                            if m != researcher
                         ],
                         timeout=120,
                         allowed_tries=2,

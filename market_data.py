@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 TICKER_PROMPT = """Is this forecasting question about the price or level of something that trades on a market and has a Yahoo Finance ticker: a share, stock index, currency pair, cryptocurrency, commodity future, or government bond yield?
 If yes, reply with only the Yahoo Finance ticker, for example AAPL, NORSE.OL, ^GSPC, EURUSD=X, BTC-USD, GC=F or ^TNX.
+Shares listed outside the US need Yahoo's exchange suffix: .OL Oslo, .L London, .PA Paris, .DE Germany, .AS Amsterdam, .MI Milan, .MC Madrid, .ST Stockholm, .NS India (NSE), .T Tokyo, .HK Hong Kong, .KS Korea, .AX Australia, .TO Toronto, .SA Brazil.
 If not, or if you're not sure which ticker it is, reply NONE.
 
 Question: {question}"""

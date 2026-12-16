@@ -146,6 +146,23 @@ def check_market(post_ids: list[int]) -> None:
         print(block or "(no market block)")
 
 
+def ping(model: str) -> None:
+    """One tiny request to a model, with and without a system prompt."""
+    import litellm
+
+    for messages in (
+        [{"role": "user", "content": "Reply with the single word OK."}],
+        [{"role": "system", "content": "You are terse."},
+         {"role": "user", "content": "Reply with the single word OK."}],
+    ):
+        try:
+            reply = asyncio.run(litellm.acompletion(model=model, messages=messages, max_tokens=300))
+            print(f"{model} ({len(messages)} messages): {str(reply.choices[0].message.content)[:30]!r} "
+                  f"usage={reply.usage.total_tokens if reply.usage else '?'}")
+        except Exception as e:  # noqa: BLE001
+            print(f"{model} ({len(messages)} messages): {type(e).__name__}: {str(e)[:200]}")
+
+
 def list_free_models() -> None:
     """Which free models OpenRouter offers right now, and whether the strong
     ones answer. Then check that a fallback list (extra_body models) works."""
@@ -442,6 +459,8 @@ def paid_check() -> None:
 if __name__ == "__main__":
     import sys
 
+    if "--ping" in sys.argv:
+        ping(sys.argv[sys.argv.index("--ping") + 1])
     if "--market" in sys.argv:
         check_market([int(x) for x in sys.argv[sys.argv.index("--market") + 1].split(",")])
     elif "--full-open" in sys.argv:
