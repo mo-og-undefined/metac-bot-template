@@ -348,7 +348,10 @@ def bot_scores() -> None:
     for post_id in (46850, 47086):
         try:
             post = _api(f"/posts/{post_id}/")
-            found = (post.get("projects") or {}).get("tournament") or []
+            groups = post.get("projects") or {}
+            found = list(groups.get("tournament") or [])
+            if isinstance(groups.get("default_project"), dict):
+                found.append(groups["default_project"])
             for project in found:
                 projects[project.get("slug")] = project.get("id")
             if not found:
@@ -359,18 +362,28 @@ def bot_scores() -> None:
     for slug, project_id in projects.items():
         print(f"== {slug} (project {project_id})")
         try:
-            board = _api(f"/leaderboards/project/{project_id}/")
-            entries = board.get("entries") or []
-            ranked = [e for e in entries if e.get("score") is not None]
-            mine = next((e for e in entries if (e.get("user") or {}).get("id") == my_id), None)
-            mine = mine or board.get("userEntry") or board.get("user_entry")
-            print(f"   leaderboard: {len(ranked)} entries; bot: " + (
-                f"rank {mine.get('rank')}, score {mine.get('score')}, prize {mine.get('prize') or mine.get('take')}"
-                if mine else "not listed"))
-            for e in ranked[:3]:
-                print(f"   top: rank {e.get('rank')} {(e.get('user') or {}).get('username')} score {e.get('score')}")
-            if not entries:
-                print(f"   (leaderboard keys: {list(board)[:12]})")
+            data = _api(f"/leaderboards/project/{project_id}/")
+            boards = data if isinstance(data, list) else [data]
+            if boards and isinstance(boards[0], dict) and "entries" not in boards[0]:
+                boards = [{"entries": boards}]  # a bare list of entries
+            for board in boards:
+                if not isinstance(board, dict):
+                    print(f"   (leaderboard item type {type(board).__name__})")
+                    continue
+                entries = board.get("entries") or []
+                ranked = [e for e in entries if isinstance(e, dict) and e.get("score") is not None]
+                mine = next((e for e in ranked if (e.get("user") or {}).get("id") == my_id), None)
+                mine = mine or board.get("userEntry") or board.get("user_entry")
+                label = board.get("name") or board.get("score_type") or board.get("leaderboard_type") or ""
+                print(f"   leaderboard {label}: {len(ranked)} ranked; bot: " + (
+                    f"rank {mine.get('rank')}, score {mine.get('score')}, "
+                    f"prize {mine.get('prize') or mine.get('take') or mine.get('percent_prize')}"
+                    if mine else "not listed"))
+                for e in ranked[:3]:
+                    print(f"     top: rank {e.get('rank')} {(e.get('user') or {}).get('username')} "
+                          f"score {e.get('score')} prize {e.get('prize') or e.get('take')}")
+                if not ranked:
+                    print(f"   (keys: {list(board)[:14]})")
         except Exception as e:  # noqa: BLE001
             print(f"   leaderboard error {type(e).__name__}: {str(e)[:120]}")
 
