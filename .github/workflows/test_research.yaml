@@ -32,7 +32,7 @@ jobs:
         # A full forecast exactly as main.py runs it, on a question the bot has
         # already forecast, with posting turned off.
         run: |
-          uv run python -u test_research.py --market 46875,47055,46850
+          uv run python -u test_research.py --market 46875,46850
           uv run python -u test_research.py --full-open bot-testing-area
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}

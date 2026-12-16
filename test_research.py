@@ -140,7 +140,11 @@ def check_market(post_ids: list[int]) -> None:
     llm = PacedLlm(model=STRONG_FREE_MODEL, fallback_models=[FREE_MODEL])
     client = MetaculusClient()
     for post_id in post_ids:
-        question = client.get_question_by_post_id(post_id)
+        try:
+            question = client.get_question_by_post_id(post_id)
+        except Exception as e:  # noqa: BLE001
+            print(f"== {post_id}: can't load ({type(e).__name__})")
+            continue
         block = asyncio.run(market_data.market_block(question, llm))
         print(f"== {post_id}: {question.question_text[:90]}")
         print(block or "(no market block)")

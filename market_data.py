@@ -185,7 +185,9 @@ async def _market_block(question, llm) -> str:
     resolves = question.scheduled_resolution_time or question.close_time
     today = datetime.now(timezone.utc).date()
     block = describe(quote, resolves.date() if resolves else None, today)
-    if block:
+    if not block:
+        logger.info(f"Market data for {ticker} too old or thin (last {quote.dates[-1]})")
+    else:
         logger.info(f"Market data for {question.page_url}: {ticker} last {quote.closes[-1]}")
     return block or ""
 

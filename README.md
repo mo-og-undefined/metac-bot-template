@@ -5,15 +5,26 @@
 > credit spreads, maximum intraday VIX) from market data with filtered historical simulation,
 > no LLM involved. Four times a day (via the Heartbeat) it posts updated forecasts on open
 > questions; a push only backtests and dry-runs. On 265 resolved Market Pulse questions (2025 Q3 to 2026 Q4) its 80%
-> intervals contained the outcome 80% of the time. The main bot (`main.py`) runs on
-> free models. Forecasts come from Gemini 3.6 Flash (4th on FutureEval's model leaderboard;
-> free with the `GEMINI_API_KEY` secret but only 20 requests a day, reset at midnight Pacific,
-> so the bot makes 3 forecasts per question rather than 5 and about 6 questions a day get
-> Gemini), then Nemotron 3 Ultra on OpenRouter (35th). Research, parsing and summaries use
-> Nemotron. Google counts `gemini-3.5-flash` against 3.6 Flash's quota, so it adds nothing.
-> Gemini 3.7 and 3.8 Flash have their own quotas but no FutureEval score yet and were
-> overloaded for free users on Nov 30 2026 (Gemini 3 Flash, 43rd, scores below Nemotron):
-> worth adding to `GEMINI_MODELS` in `main.py` once FutureEval scores them well.
+> intervals contained the outcome 80% of the time.
+>
+> **Models.** The main bot (`main.py`) makes 3 forecasts per question (median taken). They
+> come from Gemini 3.6 Flash (4th on FutureEval's model leaderboard): first the 20 free
+> requests a day on the `GEMINI_API_KEY` secret (reset at midnight Pacific), then the same
+> model paid through OpenRouter (approved Dec 16 2026; stops once the key has spent
+> `PAID_BUDGET_USD` = $9 of the $10 bought, so the balance never hits zero and blocks the free
+> models; at most 60 paid requests a run). After that come Nemotron 3 Ultra (OpenRouter free,
+> 35th), Gemma 4 31B (Google key) and OpenRouter's free router. Research, parsing and
+> summaries use Nemotron, then Gemma, then the router. A model that runs out of quota, has no
+> credit, or times out twice is skipped for the rest of the run. Google counts
+> `gemini-3.5-flash` against 3.6 Flash's quota. Gemini 3.7 and 3.8 Flash had no FutureEval
+> score yet on Nov 30 2026: worth adding to `GEMINI_MODELS` once they score well.
+>
+> **Instructions.** After the review in `reviews/minibench-2026-11-30.md`, numeric and date
+> forecasts aim for calibrated ranges, no longer "wide to account for unknown unknowns".
+> Yes/no forecasts weigh "nothing changes" on short deadlines, check exactly what must happen
+> in time, start price-vs-threshold questions from the current value, and avoid extremes when
+> their own scenarios allow the other outcome. The read-only `Review bot` workflow
+> (`.github/review/request.txt`) rebuilds such a review for any tournament.
 >
 > **How the bots get started.** GitHub's own timer was slow to fire on this account, and
 > tournament questions are only open for 3 hours, so the `Heartbeat` workflow runs the bots
@@ -28,7 +39,9 @@
 >
 > **Research.** The free models can't browse, so `free_news.py` gives them dated headlines
 > from Google News and Bing News search, plus the opening of the two most relevant Wikipedia
-> articles (free, no keys). `Test research (no posting)` checks it without posting anything.
+> articles (free, no keys). For questions about something that trades, `market_data.py`
+> adds Yahoo Finance's latest close, recent moves and the range typical moves would cover by
+> resolution. `Test research (no posting)` checks it without posting anything.
 
 This repository contains a simple bot meant to get you started with creating your own bot for the AI Forecasting Tournament. Go to https://www.metaculus.com/futureeval/participate/ for more info and tournament rules (and then go to the  "Getting Started" section of our [resources](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#want-to-join-the-ai-forecasting-benchmark) page).
 
