@@ -356,29 +356,8 @@ def bot_scores() -> None:
         except Exception as e:  # noqa: BLE001
             print(f"  post {post_id}: {type(e).__name__}: {str(e)[:100]}")
     print("projects:", projects)
-    shown_keys = False
     for slug, project_id in projects.items():
-        total, count, offset = 0.0, 0, 0
-        try:
-            while True:
-                page = _api("/posts/", {"tournaments": project_id, "statuses": "resolved",
-                                        "limit": 100, "offset": offset})
-                for post in page.get("results") or []:
-                    for question in _questions_in(post):
-                        mine = question.get("my_forecasts") or {}
-                        score = (mine.get("score_data") or {}).get("peer_score")
-                        if score is not None:
-                            total += score
-                            count += 1
-                        elif mine and not shown_keys:
-                            print(f"  (my_forecasts keys: {list(mine)[:12]})")
-                            shown_keys = True
-                if not page.get("next"):
-                    break
-                offset += 100
-            print(f"== {slug}: bot's summed peer score {total:+.1f} over {count} resolved questions")
-        except Exception as e:  # noqa: BLE001
-            print(f"== {slug}: scores error {type(e).__name__}: {str(e)[:120]}")
+        print(f"== {slug} (project {project_id})")
         try:
             board = _api(f"/leaderboards/project/{project_id}/")
             entries = board.get("entries") or []
