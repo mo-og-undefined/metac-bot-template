@@ -26,9 +26,11 @@ import httpx
 logger = logging.getLogger(__name__)
 
 TICKER_PROMPT = """Is this forecasting question about the price or level of something that trades on a market and has a Yahoo Finance ticker: a share, stock index, currency pair, cryptocurrency, commodity future, or government bond yield?
-If yes, reply with only the Yahoo Finance ticker, for example AAPL, NORSE.OL, ^GSPC, EURUSD=X, BTC-USD, GC=F or ^TNX.
+If yes, the answer is its Yahoo Finance ticker, for example AAPL, NORSE.OL, ^GSPC, EURUSD=X, BTC-USD, GC=F or ^TNX.
 Shares listed outside the US need Yahoo's exchange suffix: .OL Oslo, .L London, .PA Paris, .DE Germany, .AS Amsterdam, .MI Milan, .MC Madrid, .ST Stockholm, .NS India (NSE), .T Tokyo, .HK Hong Kong, .KS Korea, .AX Australia, .TO Toronto, .SA Brazil.
-If not, or if you're not sure which ticker it is, reply NONE.
+If not, or if you're not sure which ticker it is, the answer is NONE.
+
+End your reply with a last line in exactly this form: "TICKER: <ticker>" or "TICKER: NONE".
 
 Question: {question}"""
 
@@ -47,6 +49,12 @@ class Quote:
 
 def parse_ticker(answer: str) -> str | None:
     """The ticker in the model's reply, or None for NONE or anything odd."""
+    marked = re.findall(r"TICKER:\s*\**\s*([^\s*`\"']+)", str(answer), re.I)
+    if marked:
+        word = marked[-1].strip(" .")
+        if word.upper() == "NONE" or not TICKER_PATTERN.match(word):
+            return None
+        return word if word.startswith("^") else word.upper()
     for line in reversed(str(answer).strip().splitlines()):
         word = line.strip().strip("`*\"' .")
         if not word:
@@ -168,6 +176,7 @@ async def _market_block(question, llm) -> str:
     answer = await llm.invoke(TICKER_PROMPT.format(question=question.question_text))
     ticker = parse_ticker(answer)
     if not ticker:
+        logger.info(f"No ticker for {question.page_url}: {str(answer)[-60:]!r}")
         return ""
     quote = await fetch_quote(ticker)
     if quote is None:
