@@ -311,14 +311,23 @@ def tournament_activity() -> None:
 
 
 def _api(path: str, params: dict | None = None) -> dict:
+    """GET from the Metaculus API, waiting out its rate limit (429)."""
     import os
+    import time
 
-    response = httpx.get(
-        f"https://www.metaculus.com/api{path}", params=params, timeout=60,
-        headers={"Authorization": f"Token {os.environ['METACULUS_TOKEN']}"},
-    )
-    response.raise_for_status()
-    return response.json()
+    for attempt in range(1, 7):
+        time.sleep(1.5)
+        response = httpx.get(
+            f"https://www.metaculus.com/api{path}", params=params, timeout=60,
+            headers={"Authorization": f"Token {os.environ['METACULUS_TOKEN']}"},
+        )
+        if response.status_code != 429 or attempt == 6:
+            response.raise_for_status()
+            return response.json()
+        wait = int(response.headers.get("Retry-After") or 20 * attempt)
+        print(f"  (rate limited; waiting {wait}s)")
+        time.sleep(min(wait, 120))
+    raise RuntimeError("unreachable")
 
 
 def _questions_in(post: dict) -> list[dict]:
@@ -333,15 +342,19 @@ def bot_scores() -> None:
     me = _api("/users/me/")
     my_id = me.get("id")
     print(f"bot account: {me.get('username')} (id {my_id})")
-    projects: dict[str, int] = {"fall-futureeval-2026": 33121}
-    # MiniBench rounds have their own projects: find them from one of their posts.
-    for where in ({"ids": 46850}, {"tournaments": "minibench"}, {"tournaments": "market-pulse-26q4"}):
+    projects: dict[str, int] = {"fall-futureeval-2026": 33121, "market-pulse-26q4": 33131}
+    # Each MiniBench round is its own project: find them from one of their posts
+    # (46850 is from the Nov 30 round, 47086 from the Dec 14 round).
+    for post_id in (46850, 47086):
         try:
-            for post in (_api("/posts/", {**where, "limit": 1}).get("results") or [])[:1]:
-                for project in (post.get("projects") or {}).get("tournament") or []:
-                    projects[project.get("slug")] = project.get("id")
+            post = _api(f"/posts/{post_id}/")
+            found = (post.get("projects") or {}).get("tournament") or []
+            for project in found:
+                projects[project.get("slug")] = project.get("id")
+            if not found:
+                print(f"  post {post_id}: projects keys {list(post.get('projects') or {})}")
         except Exception as e:  # noqa: BLE001
-            print(f"  finding project for {where}: {type(e).__name__}: {str(e)[:100]}")
+            print(f"  post {post_id}: {type(e).__name__}: {str(e)[:100]}")
     print("projects:", projects)
     shown_keys = False
     for slug, project_id in projects.items():
@@ -386,7 +399,9 @@ def bot_scores() -> None:
 if __name__ == "__main__":
     import sys
 
-    if "--tournament-activity" in sys.argv:
+    if "--scores" in sys.argv:
+        bot_scores()
+    elif "--tournament-activity" in sys.argv:
         tournament_activity()
         bot_scores()
     elif "--gemini-quota" in sys.argv:

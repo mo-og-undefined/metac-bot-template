@@ -910,6 +910,10 @@ if __name__ == "__main__":
         # 20 free requests a day then cover about 6 questions instead of 4,
         # which matters more than 2 extra samples of the same model.
         predictions_per_research_report=3,
+        # One readable forecast is enough to post. The default (half of them)
+        # threw away q47337 on Dec 14 when 2 of its 3 replies couldn't be
+        # parsed, so it got no forecast at all.
+        required_successful_predictions=0.3,
         use_research_summary_to_forecast=False,
         publish_reports_to_metaculus=publish_to_metaculus,
         folder_to_save_reports_to=None,
@@ -971,9 +975,15 @@ if __name__ == "__main__":
             )
         )
 
-    template_bot.log_report_summary(forecast_reports)
+    template_bot.log_report_summary(forecast_reports, raise_errors=False)
     print_run_summary_banner(
         forecast_reports,
         will_publish=publish_to_metaculus,
         tournament_url=TOURNAMENT_URLS.get(run_mode),
     )
+    # Fail the run (which makes healthchecks.io email Mohammed) only when most
+    # questions failed, a sign something is broken. One question whose model
+    # replies couldn't be read isn't worth an alert email.
+    failed = [r for r in forecast_reports if isinstance(r, BaseException)]
+    if failed and len(failed) * 2 > len(forecast_reports):
+        raise SystemExit(f"{len(failed)} of {len(forecast_reports)} questions failed")
