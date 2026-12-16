@@ -485,6 +485,9 @@ class FallTemplateBot2026(ForecastBot):
             (d) A brief description of a scenario that results in a Yes outcome.
 
             You write your rationale remembering that good forecasters put extra weight on the status quo outcome since the world changes slowly most of the time.
+            With only days or weeks left, pending events usually take longer than announced: check exactly which steps must happen before the deadline (for example a final vote or a publication scheduled after it), and don't assume they all happen in time.
+            For a market price or rate against a threshold, start from how far the current value is from the threshold compared with its usual moves over the time left. Markets have already priced in scheduled events, so a known catalyst alone is no reason to move far from that starting point.
+            Avoid probabilities below 10% or above 90% when your own scenarios include a realistic path to the other outcome.
             {self._get_conditional_disclaimer_if_necessary(question)}
 
             The last thing you write is your final answer as: "Probability: ZZ%", 0-100
@@ -554,7 +557,7 @@ class FallTemplateBot2026(ForecastBot):
             (c) A description of a scenario that results in an unexpected outcome.
 
             {self._get_conditional_disclaimer_if_necessary(question)}
-            You write your rationale remembering that (1) good forecasters put extra weight on the status quo outcome since the world changes slowly most of the time, and (2) good forecasters leave some moderate probability on most options to account for unexpected outcomes.
+            You write your rationale remembering that (1) good forecasters put extra weight on the status quo outcome since the world changes slowly most of the time, (2) good forecasters leave some moderate probability on most options to account for unexpected outcomes, and (3) official forecasts and base rates outweigh a single dramatic story, and with only days or weeks left pending events usually take longer than announced.
 
             The last thing you write is your final probabilities for the N options in this order {question.options} as:
             Option_A: Probability_A
@@ -643,7 +646,7 @@ class FallTemplateBot2026(ForecastBot):
             (f) A brief description of an unexpected scenario that results in a high outcome.
 
             {self._get_conditional_disclaimer_if_necessary(question)}
-            You remind yourself that good forecasters are humble and set wide 90/10 confidence intervals to account for unknown unknowns.
+            You remind yourself that good forecasters are calibrated: the real outcome should land outside your 10th-90th percentile range only about 1 time in 5, so make the range as wide as the evidence supports and no wider. Centre it on the outcome if nothing changed unless you have a specific reason to move it, and size it from how much this kind of value has actually moved over a similar span of time. A count or amount that can't be negative never goes below zero.
 
             The last thing you write is your final answer as:
             "
@@ -738,7 +741,7 @@ class FallTemplateBot2026(ForecastBot):
             (f) A brief description of an unexpected scenario that results in a high outcome.
 
             {self._get_conditional_disclaimer_if_necessary(question)}
-            You remind yourself that good forecasters are humble and set wide 90/10 confidence intervals to account for unknown unknowns.
+            You remind yourself that good forecasters are calibrated: the real date should land outside your 10th-90th percentile range only about 1 time in 5, so make the range as wide as the evidence supports and no wider. Pending events usually take longer than announced.
 
             The last thing you write is your final answer as:
             "

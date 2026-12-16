@@ -102,6 +102,7 @@ def check_full_forecast(post_ids: list[int]) -> None:
         folder_to_save_reports_to=None,
         skip_previously_forecasted_questions=False,
         extra_metadata_in_explanation=True,
+        required_successful_predictions=0.3,  # as main.py
         llms=free_model_llms(),
     )
     client = MetaculusClient()
@@ -117,6 +118,18 @@ def check_full_forecast(post_ids: list[int]) -> None:
         else:
             print("=" * 100)
             print(report.explanation[:1500])
+
+
+def check_open_questions(tournament: str) -> None:
+    """Forecast one open question of each type in a tournament, posting off."""
+    client = MetaculusClient()
+    picked: dict[str, int] = {}
+    for question in client.get_all_open_questions_from_tournament(tournament):
+        kind = type(question).__name__
+        if kind not in picked and question.id_of_post:
+            picked[kind] = question.id_of_post
+    print(f"Open questions picked from {tournament}: {picked}")
+    check_full_forecast(list(picked.values())[:4])
 
 
 def list_free_models() -> None:
@@ -415,7 +428,9 @@ def paid_check() -> None:
 if __name__ == "__main__":
     import sys
 
-    if "--paid-check" in sys.argv:
+    if "--full-open" in sys.argv:
+        check_open_questions(sys.argv[sys.argv.index("--full-open") + 1])
+    elif "--paid-check" in sys.argv:
         paid_check()
     elif "--scores" in sys.argv:
         bot_scores()
