@@ -132,6 +132,20 @@ def check_open_questions(tournament: str) -> None:
     check_full_forecast(list(picked.values())[:4])
 
 
+def check_market(post_ids: list[int]) -> None:
+    """The market-data block research would add for each question."""
+    import market_data
+    from main import FREE_MODEL, STRONG_FREE_MODEL, PacedLlm
+
+    llm = PacedLlm(model=STRONG_FREE_MODEL, fallback_models=[FREE_MODEL])
+    client = MetaculusClient()
+    for post_id in post_ids:
+        question = client.get_question_by_post_id(post_id)
+        block = asyncio.run(market_data.market_block(question, llm))
+        print(f"== {post_id}: {question.question_text[:90]}")
+        print(block or "(no market block)")
+
+
 def list_free_models() -> None:
     """Which free models OpenRouter offers right now, and whether the strong
     ones answer. Then check that a fallback list (extra_body models) works."""
@@ -428,7 +442,9 @@ def paid_check() -> None:
 if __name__ == "__main__":
     import sys
 
-    if "--full-open" in sys.argv:
+    if "--market" in sys.argv:
+        check_market([int(x) for x in sys.argv[sys.argv.index("--market") + 1].split(",")])
+    elif "--full-open" in sys.argv:
         check_open_questions(sys.argv[sys.argv.index("--full-open") + 1])
     elif "--paid-check" in sys.argv:
         paid_check()

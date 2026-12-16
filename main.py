@@ -80,6 +80,8 @@ class PacedLlm(GeneralLlm):
     # Models that have run out of free requests until their daily reset.
     _out_for_today: set[str] = set()
     _paid_requests = 0  # requests to PAID_MODELS in this run
+    _timeouts: dict[str, int] = {}  # timed-out requests per model in this run
+    TIMEOUTS_BEFORE_SKIPPING = 2
 
     def __init__(
         self, model: str, fallback_models: list[str] | None = None, **kwargs
@@ -116,6 +118,21 @@ class PacedLlm(GeneralLlm):
                         f"{self.model} is out of free requests until its daily "
                         "reset; skipping it for the rest of this run"
                     )
+                # A model that keeps timing out (Nemotron Ultra did for 20
+                # minutes on Dec 16, each timeout costing ~2 minutes) is
+                # skipped for the rest of the run after a couple of them.
+                if "Timeout" in type(e).__name__:
+                    count = PacedLlm._timeouts.get(self.model, 0) + 1
+                    PacedLlm._timeouts[self.model] = count
+                    if (
+                        count >= PacedLlm.TIMEOUTS_BEFORE_SKIPPING
+                        and self.model not in PacedLlm._out_for_today
+                    ):
+                        PacedLlm._out_for_today.add(self.model)
+                        logger.info(
+                            f"{self.model} timed out {count} times; skipping it "
+                            "for the rest of this run"
+                        )
                 if not self._fallback_models:
                     raise
                 logger.info(
@@ -255,9 +272,13 @@ def free_model_llms() -> dict:
             timeout=180,
             allowed_tries=2,
         ),
-        "summarizer": PacedLlm(model=STRONG_FREE_MODEL, fallback_models=[FREE_MODEL]),
+        "summarizer": PacedLlm(
+            model=STRONG_FREE_MODEL, fallback_models=[FREE_MODEL], timeout=120, allowed_tries=2
+        ),
         "researcher": STRONG_FREE_MODEL,
-        "parser": PacedLlm(model=STRONG_FREE_MODEL, fallback_models=[FREE_MODEL]),
+        "parser": PacedLlm(
+            model=STRONG_FREE_MODEL, fallback_models=[FREE_MODEL], timeout=120, allowed_tries=2
+        ),
     }
 
 
@@ -420,6 +441,8 @@ class FallTemplateBot2026(ForecastBot):
                         fallback_models=[
                             m for m in (STRONG_FREE_MODEL, FREE_MODEL) if m != researcher
                         ],
+                        timeout=120,
+                        allowed_tries=2,
                     ),
                     prompt,
                 )

@@ -23,6 +23,8 @@ from urllib.parse import quote_plus
 
 import httpx
 
+import market_data
+
 logger = logging.getLogger(__name__)
 
 USER_AGENT = (
@@ -268,7 +270,9 @@ def format_background(articles: list[tuple[str, str]]) -> str:
     return "\n".join(f"- {title}: {extract}" for title, extract in articles)
 
 
-def research_prompt(question, headlines: str, wiki_background: str = "") -> str:
+def research_prompt(
+    question, headlines: str, wiki_background: str = "", market: str = ""
+) -> str:
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     background = (question.background_info or "")[:2500]
     return (
@@ -295,6 +299,12 @@ def research_prompt(question, headlines: str, wiki_background: str = "") -> str:
             if wiki_background
             else ""
         )
+        + (
+            "\nCurrent market data (more up to date than the headlines for "
+            f"prices):\n{market}\n"
+            if market
+            else ""
+        )
     )
 
 
@@ -306,8 +316,12 @@ async def research(question, llm, fallback_prompt: str) -> str:
     """
     queries: list[str] = []
     articles: list[tuple[str, str]] = []
+    market = ""
     try:
-        queries = await make_queries(question.question_text, llm)
+        queries, market = await asyncio.gather(
+            make_queries(question.question_text, llm),
+            market_data.market_block(question, llm),
+        )
         items, articles = await asyncio.gather(
             search_news(queries), wikipedia_background(queries)
         )
@@ -319,7 +333,8 @@ async def research(question, llm, fallback_prompt: str) -> str:
             f"No news found for {question.page_url} (queries {queries}); "
             "researching from the model's own knowledge"
         )
-        return await llm.invoke(fallback_prompt)
+        answer = await llm.invoke(fallback_prompt)
+        return f"{answer}\n\n{market}" if market else answer
 
     logger.info(
         f"News search for {question.page_url}: {len(items)} headlines, "
@@ -327,8 +342,9 @@ async def research(question, llm, fallback_prompt: str) -> str:
     )
     headlines = format_items(items)
     background = format_background(articles)
-    summary = await llm.invoke(research_prompt(question, headlines, background))
+    summary = await llm.invoke(research_prompt(question, headlines, background, market))
     return (
         f"{summary}\n\n"
-        f"#### News headlines found by search (newest first)\n{headlines}"
+        + (f"{market}\n\n" if market else "")
+        + f"#### News headlines found by search (newest first)\n{headlines}"
     )
