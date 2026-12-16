@@ -278,8 +278,8 @@ def tournament_activity() -> None:
 
     client = MetaculusClient()
     now = datetime.now(timezone.utc)
-    since = now - timedelta(days=10)
-    for slug in ["minibench", "fall-futureeval-2026"]:
+    since = now - timedelta(days=12)
+    for slug in ["minibench", "fall-futureeval-2026", "market-pulse-26q4"]:
         api_filter = ApiFilter(
             allowed_tournaments=[slug],
             allowed_statuses=["open", "closed", "resolved", "upcoming"],
@@ -305,9 +305,82 @@ def tournament_activity() -> None:
         if windows:
             print(f"   open window hours: min {windows[0]:.1f}, median {windows[len(windows)//2]:.1f}")
         missed = sorted((q for q in opened if not q.already_forecasted), key=lambda q: q.open_time)
-        for q in missed[:15]:
+        for q in missed[:8]:
             print(f"   MISSED q{q.id_of_question} open {t(q.open_time)} close {t(q.close_time)} "
                   f"{q.state.value if q.state else '?'} {q.question_text[:50]}")
+
+
+def _api(path: str, params: dict | None = None) -> dict:
+    import os
+
+    response = httpx.get(
+        f"https://www.metaculus.com/api{path}", params=params, timeout=60,
+        headers={"Authorization": f"Token {os.environ['METACULUS_TOKEN']}"},
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def _questions_in(post: dict) -> list[dict]:
+    """The question dicts inside a post (one, or several for a group)."""
+    found = [post["question"]] if isinstance(post.get("question"), dict) else []
+    found += (post.get("group_of_questions") or {}).get("questions") or []
+    return found
+
+
+def bot_scores() -> None:
+    """The bot's peer scores on resolved questions, and its leaderboard place."""
+    me = _api("/users/me/")
+    my_id = me.get("id")
+    print(f"bot account: {me.get('username')} (id {my_id})")
+    projects: dict[str, int] = {"fall-futureeval-2026": 33121}
+    # MiniBench rounds have their own projects: find them from one of their posts.
+    for where in ({"ids": 46850}, {"tournaments": "minibench"}, {"tournaments": "market-pulse-26q4"}):
+        try:
+            for post in (_api("/posts/", {**where, "limit": 1}).get("results") or [])[:1]:
+                for project in (post.get("projects") or {}).get("tournament") or []:
+                    projects[project.get("slug")] = project.get("id")
+        except Exception as e:  # noqa: BLE001
+            print(f"  finding project for {where}: {type(e).__name__}: {str(e)[:100]}")
+    print("projects:", projects)
+    shown_keys = False
+    for slug, project_id in projects.items():
+        total, count, offset = 0.0, 0, 0
+        try:
+            while True:
+                page = _api("/posts/", {"tournaments": project_id, "statuses": "resolved",
+                                        "limit": 100, "offset": offset})
+                for post in page.get("results") or []:
+                    for question in _questions_in(post):
+                        mine = question.get("my_forecasts") or {}
+                        score = (mine.get("score_data") or {}).get("peer_score")
+                        if score is not None:
+                            total += score
+                            count += 1
+                        elif mine and not shown_keys:
+                            print(f"  (my_forecasts keys: {list(mine)[:12]})")
+                            shown_keys = True
+                if not page.get("next"):
+                    break
+                offset += 100
+            print(f"== {slug}: bot's summed peer score {total:+.1f} over {count} resolved questions")
+        except Exception as e:  # noqa: BLE001
+            print(f"== {slug}: scores error {type(e).__name__}: {str(e)[:120]}")
+        try:
+            board = _api(f"/leaderboards/project/{project_id}/")
+            entries = board.get("entries") or []
+            ranked = [e for e in entries if e.get("score") is not None]
+            mine = next((e for e in entries if (e.get("user") or {}).get("id") == my_id), None)
+            mine = mine or board.get("userEntry") or board.get("user_entry")
+            print(f"   leaderboard: {len(ranked)} entries; bot: " + (
+                f"rank {mine.get('rank')}, score {mine.get('score')}, prize {mine.get('prize') or mine.get('take')}"
+                if mine else "not listed"))
+            for e in ranked[:3]:
+                print(f"   top: rank {e.get('rank')} {(e.get('user') or {}).get('username')} score {e.get('score')}")
+            if not entries:
+                print(f"   (leaderboard keys: {list(board)[:12]})")
+        except Exception as e:  # noqa: BLE001
+            print(f"   leaderboard error {type(e).__name__}: {str(e)[:120]}")
 
 
 if __name__ == "__main__":
@@ -315,6 +388,7 @@ if __name__ == "__main__":
 
     if "--tournament-activity" in sys.argv:
         tournament_activity()
+        bot_scores()
     elif "--gemini-quota" in sys.argv:
         gemini_quota()
     elif "--seasons" in sys.argv:
