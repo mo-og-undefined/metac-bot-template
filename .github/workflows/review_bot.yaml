@@ -1,30 +1,26 @@
-name: Review recent forecasts
+name: Review bot (read-only)
 
+# Reads how the bot did on resolved questions: scores, the reports it posted.
+# Never forecasts or posts. Start it by pushing a line to
+# .github/review/request.txt ("<tournament slug or id> <note>"); the output is
+# printed to the log between the BUNDLE markers as a base64 .tgz.
 on:
   workflow_dispatch:
-    inputs:
-      days:
-        description: "How many days back to look for resolved questions"
-        default: "30"
-  schedule:
-    - cron: "0 6 * * 1" # weekly, Monday morning
+  push:
+    branches: [main]
+    paths:
+      - ".github/review/**"
+      - ".github/workflows/review_bot.yaml"
 
-# Add concurrency group to prevent parallel runs
-concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: false
+permissions:
+  contents: read
 
-# Scores how the bot's resolved forecasts turned out. Read-only: it makes no
-# forecasts, spends nothing on LLMs, and publishes nothing.
-# The weekly run is off by default: set the repository variable REVIEW_BOT_ENABLED to
-# true to turn it on. Running it by hand always works.
 jobs:
-  review_job:
-    if: vars.REVIEW_BOT_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
+  review:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -34,21 +30,18 @@ jobs:
           version: "0.13.1"
       - name: Install dependencies
         run: uv sync --locked --group integrations
-      - name: Review forecasts
-        run: |
-          uv run bot-review review \
-            --resolved-since ${{ inputs.days || 30 }} \
-            --output review.json \
-            --summary review.md
+      - name: Build the review
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
-      - name: Show the summary in the run page
-        run: cat review.md >> $GITHUB_STEP_SUMMARY
-      - name: Keep the review
-        uses: actions/upload-artifact@v4
-        with:
-          name: review
-          path: |
-            review.json
-            review.md
-          retention-days: 90
+        run: |
+          target=$(grep -v '^#' .github/review/request.txt | tail -n 1 | cut -d' ' -f1)
+          echo "Reviewing $target"
+          mkdir -p out/reports
+          uv run --group integrations bot-review review --tournament "$target" \
+            --include-unforecasted --seconds-between-requests 0.4 --top 15 \
+            --output out/review.json --summary out/review-summary.md
+          uv run --group integrations python .github/review/fetch_reports.py out/review.json out/reports
+          tar czf out.tgz -C out .
+          echo "=====BUNDLE-START====="
+          base64 out.tgz
+          echo "=====BUNDLE-END====="
