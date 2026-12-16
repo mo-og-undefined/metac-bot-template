@@ -388,10 +388,36 @@ def bot_scores() -> None:
             print(f"   leaderboard error {type(e).__name__}: {str(e)[:120]}")
 
 
+def paid_check() -> None:
+    """The OpenRouter key's spending, then one tiny request to paid Gemini."""
+    import litellm
+
+    from main import PAID_GEMINI_MODEL, openrouter_key_info, paid_gemini_allowed
+
+    keys = ("usage", "usage_daily", "limit", "limit_remaining", "is_free_tier",
+            "free_model_daily_requests")
+    info = openrouter_key_info() or {}
+    print("key before:", {k: info.get(k) for k in keys})
+    print("paid Gemini allowed:", paid_gemini_allowed())
+    try:
+        reply = asyncio.run(litellm.acompletion(
+            model=PAID_GEMINI_MODEL,
+            messages=[{"role": "user", "content": "Reply with the single word OK."}],
+            max_tokens=400,
+        ))
+        print(f"model: {reply.model} | reply: {str(reply.choices[0].message.content)[:40]!r} "
+              f"| usage: {reply.usage}")
+    except Exception as e:  # noqa: BLE001
+        print(f"paid request failed: {type(e).__name__}: {str(e)[:300]}")
+    print("key after:", {k: (openrouter_key_info() or {}).get(k) for k in ("usage", "usage_daily")})
+
+
 if __name__ == "__main__":
     import sys
 
-    if "--scores" in sys.argv:
+    if "--paid-check" in sys.argv:
+        paid_check()
+    elif "--scores" in sys.argv:
         bot_scores()
     elif "--tournament-activity" in sys.argv:
         tournament_activity()

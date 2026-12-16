@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 import dotenv
+import httpx
 
 # Runtime helpers (env validation, banners, dependency-warning suppression).
 from bot_helpers import (
@@ -52,11 +53,15 @@ logger = logging.getLogger(__name__)
 def _out_for_the_day(error: Exception) -> bool:
     """True if a model error means the model won't work again today: its daily
     free quota is used up ("PerDay" on Gemini, "per-day" on OpenRouter), it has
-    no free quota at all ("limit: 0"), or it doesn't exist."""
+    no free quota at all ("limit: 0"), it doesn't exist, or (for a paid model)
+    the account is out of credit."""
     text = f"{type(error).__name__}: {error}"
     return any(
         marker in text
-        for marker in ("PerDay", "per day", "per-day", "limit: 0", "NotFoundError")
+        for marker in (
+            "PerDay", "per day", "per-day", "limit: 0", "NotFoundError",
+            "Payment Required", "nsufficient credits",  # paid model, no credit left
+        )
     )
 
 
@@ -74,6 +79,7 @@ class PacedLlm(GeneralLlm):
     _next_start = 0.0
     # Models that have run out of free requests until their daily reset.
     _out_for_today: set[str] = set()
+    _paid_requests = 0  # requests to PAID_MODELS in this run
 
     def __init__(
         self, model: str, fallback_models: list[str] | None = None, **kwargs
@@ -88,7 +94,19 @@ class PacedLlm(GeneralLlm):
         # A model that is out of free requests for the day (Gemini's free tier
         # allows 20 a day per model) is skipped for the rest of the run rather
         # than tried, and failed, on every request.
+        if (
+            self.model in PAID_MODELS
+            and PacedLlm._paid_requests >= PAID_REQUESTS_PER_RUN
+            and self.model not in PacedLlm._out_for_today
+        ):
+            PacedLlm._out_for_today.add(self.model)
+            logger.info(
+                f"{self.model}: {PAID_REQUESTS_PER_RUN} paid requests this run, "
+                "the most allowed; using the free models for the rest of it"
+            )
         if self.model not in PacedLlm._out_for_today:
+            if self.model in PAID_MODELS:
+                PacedLlm._paid_requests += 1
             try:
                 return await self._invoke_riding_out_busy_spells(prompt, system_prompt)
             except Exception as e:  # noqa: BLE001
@@ -162,21 +180,73 @@ STRONG_FREE_MODEL = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
 # Nemotron. Add more models here, best first, as FutureEval scores them.
 GEMINI_MODELS = ["gemini/gemini-3.6-flash"]
 
+# The same Gemini 3.6 Flash, paid through OpenRouter ($0.75 per million input
+# tokens, $3.75 per million output), for forecasts beyond the 20 free ones a
+# day: MiniBench opens 30-40 questions a day at the start of each round.
+# Mohammed approved this on Dec 16 2026, paid from his OpenRouter credit.
+PAID_GEMINI_MODEL = "openrouter/google/gemini-3.6-flash"
+PAID_MODELS = {PAID_GEMINI_MODEL}
+# He bought $10 of OpenRouter credit (Nov 2026). Paid Gemini stops once this
+# key has spent PAID_BUDGET_USD in all, so the balance never hits zero (which
+# would block the free models too). Raise it if he adds more credit.
+PAID_BUDGET_USD = 9.0
+PAID_REQUESTS_PER_RUN = 60  # about $1: a safety cap per run
+
+
+def openrouter_key_info() -> dict | None:
+    """This OpenRouter key's spending and free-request counts, or None."""
+    key = os.getenv("OPENROUTER_API_KEY")
+    if not key:
+        return None
+    try:
+        response = httpx.get(
+            "https://openrouter.ai/api/v1/key",
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=20,
+        )
+        response.raise_for_status()
+        return response.json().get("data") or None
+    except Exception as e:  # noqa: BLE001
+        logger.info(f"Couldn't read the OpenRouter key's spending ({type(e).__name__})")
+        return None
+
+
+def paid_gemini_allowed() -> bool:
+    """Whether this run may use paid Gemini: only while the key's all-time
+    spending is under PAID_BUDGET_USD (and only if that can be checked)."""
+    info = openrouter_key_info()
+    if info is None:
+        logger.info("Paid Gemini off for this run: couldn't check the spending")
+        return False
+    spent = float(info.get("usage") or 0)
+    today = float(info.get("usage_daily") or 0)
+    free = info.get("free_model_daily_requests") or {}
+    logger.info(
+        f"OpenRouter spending: ${spent:.2f} in all, ${today:.2f} today "
+        f"(budget ${PAID_BUDGET_USD:.2f}); free-model requests today: "
+        f"{free.get('used', '?')} of {free.get('limit', '?')}"
+    )
+    if spent >= PAID_BUDGET_USD:
+        logger.info("Paid Gemini off: the spending budget is used up")
+        return False
+    return True
+
 
 def free_model_llms() -> dict:
     """The models for each role, all free and paced to the rate limits.
 
-    Forecasts use Gemini 3.6 Flash when a GEMINI_API_KEY is set, then
-    Nemotron 3 Ultra and the free router. Gemini's free tier allows only 20
-    requests a day, so everything else (research summary, parsing, summaries)
-    uses Nemotron, keeping Gemini for the forecasts themselves. The researcher
+    Forecasts use Gemini 3.6 Flash: free (GEMINI_API_KEY) while its 20 a day
+    last, then paid through OpenRouter within PAID_BUDGET_USD, then Nemotron 3
+    Ultra and the free router. Everything else (research summary, parsing,
+    summaries) uses Nemotron, keeping Gemini for the forecasts themselves. The researcher
     stays a model name: run_research gives a named model free news headlines
     and Wikipedia background (see free_news.py).
     """
-    forecasters = (GEMINI_MODELS if os.getenv("GEMINI_API_KEY") else []) + [
-        STRONG_FREE_MODEL,
-        FREE_MODEL,
-    ]
+    forecasters = (
+        (GEMINI_MODELS if os.getenv("GEMINI_API_KEY") else [])
+        + ([PAID_GEMINI_MODEL] if paid_gemini_allowed() else [])
+        + [STRONG_FREE_MODEL, FREE_MODEL]
+    )
     return {
         "default": PacedLlm(
             model=forecasters[0],
