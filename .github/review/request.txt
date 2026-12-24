@@ -1,0 +1,4 @@
+# <tournament slug or id> <note>, the last line is used
+33204 MiniBench 30 Nov
+minibench-2026-12-14,fall-futureeval-2026
+posts-only
