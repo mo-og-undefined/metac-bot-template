@@ -1,0 +1,52 @@
+name: Market Pulse bot
+run-name: "Market Pulse bot (${{ github.event_name == 'workflow_dispatch' && inputs.mode || github.event_name }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "discover (list questions), backtest (replay resolved questions), dry_run (forecast but don't post) or live (post forecasts)"
+        required: true
+        default: dry_run
+        type: choice
+        options: [discover, backtest, dry_run, live]
+  # live runs come from the heartbeat
+  push:
+    branches: [main]
+    paths:
+      - market_pulse.py
+      - .github/workflows/run_market_pulse.yaml
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  market_pulse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Run Market Pulse bot
+        # a push only does the backtest and a dry run
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            uv run python market_pulse.py --mode backtest
+            uv run python market_pulse.py --mode dry_run
+          elif [ "${{ github.event_name }}" = "schedule" ]; then
+            uv run python market_pulse.py --mode live
+          else
+            uv run python market_pulse.py --mode "${{ github.event.inputs.mode }}"
+          fi
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
