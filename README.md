@@ -9,10 +9,9 @@ Both run on GitHub Actions about every 85 minutes.
 
 ## How main.py works
 
-1. **Research** (`research_agent.py`): opens the pages the question links to, searches the web and news, and looks up weather, sports, prices or prediction market odds when they matter. A second model does its own research separately, then everything gets written up in a brief.
-2. **Forecasts**: three, from different models. It posts the median.
+First it does the research (`research_agent.py`). It opens the pages the question links to, searches the web and news, and looks up weather, sports, prices or prediction market odds if they matter. A second model researches the question on its own, then it all gets written up in a brief.
 
-Gemini does most of the work on its free tier. GPT and Claude come in through OpenRouter when there's credit for it.
+Then three forecasts from different models, and it posts the median. Gemini does most of the work on its free tier. GPT and Claude come in through OpenRouter when there's credit for it.
 
 ## Settings
 
