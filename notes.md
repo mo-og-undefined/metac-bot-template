@@ -8,7 +8,7 @@
 - 16 Dec: paid Gemini when the free quota runs out. New instructions (narrower ranges, more weight on nothing changing, start from the current price) and prices in the research.
 - 22 Dec: Market Pulse keeps a copy of its data for when a source is down.
 - 24 Dec: rebuilt the research, with step by step lookups, paid search, weather/sports/odds data and a second researcher. Forecasts from Gemini, GPT and Claude. Smooth curves for number questions. Forecasts far outside an open range no longer get lost.
-- 29 Dec: limit per run up from $4 to $8. On the 28th it ran out with 7 questions waiting and one of them only got the weakest model. GitHub paused the fork again ("compute that is wasted"), off from 00:17 to 09:18. That cost about 12 questions of the 28 Dec MiniBench (posts 47379-47390).
+- 29 Dec: limit per run up from $4 to $8. On the 28th it ran out with 7 questions waiting and one of them only got the weakest model. GitHub paused the fork again ("compute that is wasted"), off from 00:17 to 09:18. That cost about 12 questions of the 28 Dec MiniBench (posts 47379-47390). Made it a standalone repo the same day so that doesn't happen again.
 
 ## Results
 

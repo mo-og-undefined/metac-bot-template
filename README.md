@@ -1,6 +1,6 @@
 # Metaculus forecasting bots
 
-My fork of [Metaculus's bot template](https://github.com/Metaculus/metac-bot-template). There are two bots in here:
+Built on [Metaculus's bot template](https://github.com/Metaculus/metac-bot-template). There are two bots in here:
 
 - `main.py` forecasts in the FutureEval tournament and MiniBench
 - `market_pulse.py` forecasts in Market Pulse, from past prices only (no LLM)
