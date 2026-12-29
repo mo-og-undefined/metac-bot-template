@@ -15,7 +15,7 @@ Then three forecasts from different models, and it posts the median. Gemini does
 
 ## Settings
 
-The models and spending limits are near the top of `main.py`. It leaves the last $1 of OpenRouter credit alone and spends at most $4 per run.
+The models and spending limits are near the top of `main.py`. It leaves the last $1 of OpenRouter credit alone and spends at most $8 per run.
 
 Secrets: `METACULUS_TOKEN`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, and `HEALTHCHECK_URL` for an email when something breaks.
 

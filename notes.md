@@ -8,6 +8,7 @@
 - 16 Dec: paid Gemini when the free quota runs out. New instructions (narrower ranges, more weight on nothing changing, start from the current price) and prices in the research.
 - 22 Dec: Market Pulse keeps a copy of its data for when a source is down.
 - 24 Dec: rebuilt the research, with step by step lookups, paid search, weather/sports/odds data and a second researcher. Forecasts from Gemini, GPT and Claude. Smooth curves for number questions. Forecasts far outside an open range no longer get lost.
+- 29 Dec: limit per run up from $4 to $8. On the 28th it ran out with 7 questions waiting and one of them only got the weakest model. GitHub paused the fork again, off from 00:17.
 
 ## Results
 
@@ -30,7 +31,7 @@ Fall 2026 so far (24 Dec): +124 from 21 questions, 341st of 1,156.
 - The free Bing search only really uses the first word of a query.
 - For the free quota Gemini 3.7 Flash counts as 3.8, and 3.5 as 3.6.
 - A season pays roughly 2 x (average points per question)^2 dollars, so +5 is about $50 and +10 about $200. MiniBench needs about +17 to win anything, +12 for the top 5%.
-- Cost per question: $0.07 for research, $0.08 more with GPT, $0.16 more with Claude Opus.
+- Cost per question on 28 Dec: about $0.40. Claude Opus $0.18, paid Gemini $0.10 (the free one was overloaded most of the day), GPT $0.07, research $0.05.
 
 ## To check in January
 

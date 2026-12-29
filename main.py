@@ -312,7 +312,7 @@ PAID_MODELS = {
 # PAID_BUDGET_USD is only used if the balance can't be read.
 KEEP_BACK_USD = 1.0
 PAID_BUDGET_USD = 9.0
-PAID_USD_PER_RUN = 4.0
+PAID_USD_PER_RUN = 8.0
 
 # strong models that can look things up before they forecast
 PARTNERS = [SOL_PAID, OPUS_PAID]
