@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import datetime, timezone
 from statistics import NormalDist
 
 import numpy as np
@@ -77,6 +78,23 @@ def read_percentiles(
         return None
     span = high - low
     if all(v < low - span or v > high + span for v in numbers):
+        return None
+    return points
+
+
+def read_dates(text: str) -> list[tuple[float, datetime]] | None:
+    """Reads the "Percentile 10: YYYY-MM-DD" lines, None if something looks off."""
+    rows = re.findall(
+        r"percentile\s*(\d{1,2})\W{0,4}:\W{0,4}?(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?)?)", text, re.I
+    )
+    days: dict[float, datetime] = {}
+    for level, day in rows[-20:]:
+        try:
+            days[int(level) / 100] = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    points = sorted(days.items())
+    if len(points) < 5 or any(b[1] < a[1] for a, b in zip(points, points[1:])):
         return None
     return points
 

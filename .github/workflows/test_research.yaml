@@ -34,8 +34,8 @@ jobs:
       - name: Run checks
         # e.g. --full 47050 for a full forecast on an old question (costs a bit of credit)
         run: |
-          uv run python -u test_research.py --free --full 47342
-          uv run python -u test_research.py --free --posting
+          uv run python -u test_research.py --seasons
+          uv run python -u test_research.py --free --full 47342,43324
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}

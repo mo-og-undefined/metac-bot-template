@@ -113,6 +113,46 @@ def _csv_digest(text: str) -> str:
     )[:PAGE_CHARS]
 
 
+def _json_digest(text: str, find: str) -> str:
+    """One record per line: the first ones, the last ones and those that match `find`."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return relevant_parts(text, find)
+    lists = [data] if isinstance(data, list) else []
+    if isinstance(data, dict):
+        lists = [value for value in data.values() if isinstance(value, list)]
+    records = max(lists, key=len, default=[])
+    if len(records) < 2 or not isinstance(records[0], (dict, list)):
+        return relevant_parts(json.dumps(data, indent=1, ensure_ascii=False), find)
+    words = re.findall(r"[a-z]{3,}", find.lower())
+
+    def line(record) -> str:
+        if not isinstance(record, dict):
+            return json.dumps(record, ensure_ascii=False)[:300]
+        fields = {}
+        for name, value in record.items():
+            fields.update(value if isinstance(value, dict) else {name: value})
+        shown = [f"{k}: {str(v)[:80]}" for k, v in fields.items() if v not in (None, "", [], {})]
+        if sum(map(len, shown)) > 700:  # too many fields, keep the ones asked about
+            shown = shown[:8] + [f for f in shown[8:] if any(w in f.split(":")[0].lower() for w in words)]
+        return " | ".join(shown)[:900]
+
+    lines = [line(record) for record in records]
+    if isinstance(data, dict):
+        about = {k: v for k, v in data.items() if not isinstance(v, list)}
+        lines.insert(0, json.dumps(about, ensure_ascii=False)[:500])
+    if sum(map(len, lines)) <= PAGE_CHARS:
+        return "\n".join(lines)
+    half, first, last = PAGE_CHARS // 2, 1, 1
+    while first < 5 and sum(map(len, lines[: first + 1])) < half // 3:
+        first += 1
+    while last < 12 and sum(map(len, lines[-last - 1 :])) < half * 2 // 3:
+        last += 1
+    ends = [*lines[:first], f"... ({len(records)} records in all) ...", *lines[-last:]]
+    return "\n".join(ends) + "\n" + relevant_parts("\n".join(lines[first:-last]), find, half)
+
+
 def relevant_parts(text: str, find: str, limit: int = PAGE_CHARS) -> str:
     """Shorten a page to its start plus the paragraphs that match `find`."""
     if len(text) <= limit:
@@ -205,7 +245,7 @@ async def open_page(client: httpx.AsyncClient, url: str, find: str = "") -> str:
         elif "csv" in kind or urlparse(url).path.lower().endswith(".csv"):
             return _csv_digest(response.text)
         elif "json" in kind:
-            return relevant_parts(response.text, find)
+            return _json_digest(response.text, find)
         elif "html" in kind or "xml" in kind or "text/plain" in kind or not kind:
             text = response.text if "text/plain" in kind else html_to_text(response.text)
             if len(text) >= 600:

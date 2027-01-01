@@ -352,12 +352,13 @@ def list_model_prices() -> None:
 
 def probe_seasons() -> None:
     """Which seasons exist."""
-    from main import seasonal_tournament_slugs
+    from main import market_pulse_leftovers, seasonal_tournament_slugs
 
     client = MetaculusClient()
     slugs = ["summer-futureeval-2026", "fall-futureeval-2026",
              "spring-futureeval-2027", "summer-futureeval-2027"]
     print("Slugs the bot will try now:", seasonal_tournament_slugs(datetime.now(timezone.utc)))
+    print("Market Pulse questions for main.py now:", len(market_pulse_leftovers(datetime.now(timezone.utc))))
     for slug in seasonal_tournament_slugs(datetime.now(timezone.utc)) + ["minibench"]:
         try:
             n = len(client.get_all_open_questions_from_tournament(slug))

@@ -1204,13 +1204,17 @@ class FallTemplateBot2026(ForecastBot):
             - If percentiles are not explicitly given (e.g. only a single value is given) please don't return a parsed output, but rather indicate that the answer is not explicitly given in the text.
             """
         )
-        date_percentile_list: list[DatePercentile] = await structure_output(
-            reasoning,
-            list[DatePercentile],
-            model=self.get_llm("parser", "llm"),
-            additional_instructions=parsing_instructions,
-            num_validation_samples=self._structure_output_validation_samples,
-        )
+        read = answers.read_dates(reasoning)
+        if read is not None and question.group_question_option is None:
+            date_percentile_list = [DatePercentile(percentile=p, value=day) for p, day in read]
+        else:
+            date_percentile_list = await structure_output(
+                reasoning,
+                list[DatePercentile],
+                model=self.get_llm("parser", "llm"),
+                additional_instructions=parsing_instructions,
+                num_validation_samples=self._structure_output_validation_samples,
+            )
 
         percentile_list = [
             Percentile(
