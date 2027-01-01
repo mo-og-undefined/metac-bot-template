@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import datetime, timezone
 from statistics import NormalDist
 
 import numpy as np
@@ -77,6 +78,23 @@ def read_percentiles(
         return None
     span = high - low
     if all(v < low - span or v > high + span for v in numbers):
+        return None
+    return points
+
+
+def read_dates(text: str) -> list[tuple[float, datetime]] | None:
+    """Reads the "Percentile 10: YYYY-MM-DD" lines, None if something looks off."""
+    rows = re.findall(
+        r"percentile\s*(\d{1,2})\W{0,4}:\W{0,4}?(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?)?)", text, re.I
+    )
+    days: dict[float, datetime] = {}
+    for level, day in rows[-20:]:
+        try:
+            days[int(level) / 100] = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    points = sorted(days.items())
+    if len(points) < 5 or any(b[1] < a[1] for a, b in zip(points, points[1:])):
         return None
     return points
 
@@ -171,7 +189,9 @@ def smooth_cdf(
         curve = curve / curve[-1]
     if not np.isfinite(curve).all():
         return None
-    # keep it strictly increasing
+    # Keep it strictly increasing. The library rejects steps under 5e-5. It adds 1% spread
+    # evenly itself, which is only enough up to 200 steps.
+    even = max(1e-6, (5e-5 * (size - 1) * 1.01 - 0.01) / 0.98)
     ramp = np.linspace(0, 1, size)
-    curve = (1 - 2e-6) * curve + 1e-6 * ramp + (1e-6 if open_low else 0.0)
+    curve = (1 - even - 1e-6) * curve + even * ramp + (1e-6 if open_low else 0.0)
     return np.clip(np.maximum.accumulate(curve), 0, 1).tolist()

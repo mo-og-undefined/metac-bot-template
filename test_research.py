@@ -91,6 +91,8 @@ def check_full_forecast(post_ids: list[int]) -> None:
 
     if "--partners" in sys.argv:
         main.ONE_PARTNER_ABOVE_USD = main.TWO_PARTNERS_ABOVE_USD = 0
+    if "--free" in sys.argv:  # free models only, like MiniBench when credit is short
+        main.SEASON_FIRST_USD = 1e9
     if "--cheap-reserves" in sys.argv:  # as if the free models are used up
         main.RESERVE_REVIEWERS = main.CHEAP_REVIEWERS
         main.RESERVE_FORECASTERS = main.CHEAP_FORECASTERS
@@ -106,6 +108,7 @@ def check_full_forecast(post_ids: list[int]) -> None:
         required_successful_predictions=0.3,
         llms=free_model_llms(),
     )
+    bot.is_minibench = "--free" in sys.argv
     client = MetaculusClient()
     questions = [client.get_question_by_post_id(post_id) for post_id in post_ids]
     for question in questions:
@@ -138,6 +141,7 @@ def check_open_questions(tournament: str) -> None:
 
 def check_posting() -> None:
     """Posts one forecast of each type in the testing area."""
+    import main
     from main import free_model_llms
 
     llms = free_model_llms()
@@ -156,6 +160,8 @@ def check_posting() -> None:
         llms=llms,
     )
     bot.can_pay = False
+    if "--free" in sys.argv:
+        main.SEASON_FIRST_USD, bot.is_minibench = 1e9, True
     picked: dict[tuple, object] = {}
     for question in MetaculusClient().get_all_open_questions_from_tournament("bot-testing-area"):
         kind = (type(question).__name__, getattr(question, "open_upper_bound", None),
@@ -346,12 +352,13 @@ def list_model_prices() -> None:
 
 def probe_seasons() -> None:
     """Which seasons exist."""
-    from main import seasonal_tournament_slugs
+    from main import market_pulse_leftovers, seasonal_tournament_slugs
 
     client = MetaculusClient()
     slugs = ["summer-futureeval-2026", "fall-futureeval-2026",
              "spring-futureeval-2027", "summer-futureeval-2027"]
     print("Slugs the bot will try now:", seasonal_tournament_slugs(datetime.now(timezone.utc)))
+    print("Market Pulse questions for main.py now:", len(market_pulse_leftovers(datetime.now(timezone.utc))))
     for slug in seasonal_tournament_slugs(datetime.now(timezone.utc)) + ["minibench"]:
         try:
             n = len(client.get_all_open_questions_from_tournament(slug))
@@ -430,7 +437,7 @@ def tournament_activity() -> None:
     client = MetaculusClient()
     now = datetime.now(timezone.utc)
     since = now - timedelta(days=12)
-    for slug in ["minibench", "fall-futureeval-2026", "market-pulse-26q4"]:
+    for slug in ["minibench", "spring-futureeval-2027", "market-pulse-27q1"]:
         api_filter = ApiFilter(
             allowed_tournaments=[slug],
             allowed_statuses=["open", "closed", "resolved", "upcoming"],
