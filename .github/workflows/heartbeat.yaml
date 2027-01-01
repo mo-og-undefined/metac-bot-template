@@ -91,7 +91,7 @@ jobs:
         if: steps.plan.outputs.skip != 'true'
         run: uv sync --locked
 
-      - name: Tournament bot (Fall tournament + MiniBench)
+      - name: Tournament bot (season, MiniBench, company results)
         id: tournament
         if: steps.plan.outputs.skip != 'true'
         continue-on-error: true
@@ -105,8 +105,7 @@ jobs:
           EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          ASKNEWS_CLIENT_ID: ${{ secrets.ASKNEWS_CLIENT_ID }}
-          ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
+          ASKNEWS_API_KEY: ${{ secrets.ASKNEWS_API_KEY }}
 
       - name: Is Market Pulse due?
         id: market_pulse

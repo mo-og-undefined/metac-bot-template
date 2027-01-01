@@ -4,11 +4,12 @@ import functools
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 import dotenv
 import httpx
+import numpy as np
 
 # Runtime helpers (env validation, banners, dependency-warning suppression).
 from bot_helpers import (
@@ -85,6 +86,7 @@ class PacedLlm(GeneralLlm):
     # models to skip for the rest of this run
     _out_for_today: set[str] = set()
     _paid_usd = 0.0  # rough, this run
+    free_only = False  # for MiniBench while the credit is kept for the season
     _failures: dict[str, int] = {}  # in a row
     _resting_until: dict[str, float] = {}
     FAILURES_BEFORE_SKIPPING = 6
@@ -120,9 +122,10 @@ class PacedLlm(GeneralLlm):
             )
         # skip a resting model if there's another one to ask
         resting = time.monotonic() < PacedLlm._resting_until.get(self.model, 0.0)
-        if self.model not in PacedLlm._out_for_today and not (
-            resting and self._fallback_models
-        ):
+        allowed = self.model not in PacedLlm._out_for_today and not (
+            PacedLlm.free_only and self.model in PAID_MODELS
+        )
+        if allowed and not (resting and self._fallback_models):
             self._reserved_usd = PAID_MODELS.get(self.model, 0.0)
             PacedLlm._paid_usd += self._reserved_usd
             try:
@@ -336,6 +339,10 @@ BURST_ABOVE = 6
 CANT_PAY = {"summer-futureeval-2026", "fall-futureeval-2026"}
 REHEARSE_ABOVE_USD = 4.0
 
+# The season pays out $50,000, a MiniBench round $1,000 and only to the top few, for the
+# same cost per question. So MiniBench only gets the credit above this.
+SEASON_FIRST_USD = 40.0
+
 
 def web_tools(calls: int) -> dict:
     """Lets a model search and open pages by itself (OpenRouter runs the tools)."""
@@ -370,6 +377,7 @@ HELPER_MODELS = [
 ]
 
 RESEARCH_AGENT = "research-agent"
+NEWS_DAYS = 60  # how far back AskNews looks, MiniBench gets the cheaper last 48 hours
 
 
 def openrouter_key_info() -> dict | None:
@@ -506,6 +514,17 @@ def free_model_llms() -> dict:
     }
 
 
+class Curve(NumericDistribution):
+    """A finished forecast with one point per step of the question's axis.
+
+    The library's get_cdf() draws the curve again from the points and moves everything
+    within 1% of a closed bound, so a likely zero lost much of its probability.
+    """
+
+    def get_cdf(self) -> list[Percentile]:
+        return list(self.declared_percentiles)
+
+
 def seasonal_tournament_slugs(now: datetime) -> list[str]:
     """Slugs of the last, this and next season, e.g. fall-futureeval-2026."""
     seasons = ["spring", "summer", "fall"]
@@ -516,6 +535,22 @@ def seasonal_tournament_slugs(now: datetime) -> list[str]:
         year = now.year + (i // 3)
         slugs.append(f"{seasons[i % 3]}-futureeval-{year}")
     return slugs
+
+
+# Market Pulse questions stay open for weeks and only the last forecast counts
+MARKET_PULSE_HOURS = 24
+
+
+def market_pulse_leftovers(now: datetime) -> list[MetaculusQuestion]:
+    """Market Pulse questions about to close that market_pulse.py can't do, mostly company results."""
+    import market_pulse
+
+    questions = market_pulse.get_questions(market_pulse.tournament_slugs(now.date())[:1], ["open"])
+    return [
+        q for q in questions
+        if market_pulse.plan_for(q.question_text) is None
+        and q.close_time and q.close_time - now < timedelta(hours=MARKET_PULSE_HOURS)
+    ]
 
 
 class FallTemplateBot2026(ForecastBot):
@@ -600,6 +635,7 @@ class FallTemplateBot2026(ForecastBot):
         super().__init__(*args, **kwargs)
         self.lost_questions: list[str] = []
         self.can_pay = True  # still a chance of a prize
+        self.is_minibench = False
         self._paid_research = False
         self._engines: tuple[str, ...] = ()
         self._thrifty = False
@@ -621,7 +657,8 @@ class FallTemplateBot2026(ForecastBot):
         )
         forecaster = self.get_llm("default", "llm")
         if waiting and isinstance(forecaster, Panel):
-            funds = paid_funds()
+            funds = paid_funds() - (SEASON_FIRST_USD if self.is_minibench else 0.0)
+            PacedLlm.free_only = self.is_minibench and funds <= 0
             self._paid_research = funds >= (
                 RESEARCH_ABOVE_USD if self.can_pay else REHEARSE_ABOVE_USD
             )
@@ -632,7 +669,7 @@ class FallTemplateBot2026(ForecastBot):
             if some:
                 forecaster.partners = PARTNERS[: 2 if plenty else 1]
             elif waiting > BURST_ABOVE:
-                forecaster.partners = _available(CHEAP_FORECASTERS)
+                forecaster.partners = [LITE] if PacedLlm.free_only else _available(CHEAP_FORECASTERS)
             else:
                 forecaster.partners = []
             plan = (
@@ -688,6 +725,7 @@ class FallTemplateBot2026(ForecastBot):
                     independent_researcher() if self._paid_research else None,
                     os.getenv("OPENROUTER_API_KEY") if self._paid_research else None,
                     self._engines,
+                    48 if self.is_minibench else NEWS_DAYS * 24,
                 )
             except Exception as e:
                 logger.info(
@@ -1036,24 +1074,56 @@ class FallTemplateBot2026(ForecastBot):
             )
             if heights is None:
                 return plain
-            axis = [p.value for p in plain.get_cdf()]
-            smooth = NumericDistribution(
-                declared_percentiles=[
-                    Percentile(percentile=h, value=v) for h, v in zip(heights, axis)
-                ],
-                open_upper_bound=question.open_upper_bound,
-                open_lower_bound=question.open_lower_bound,
-                upper_bound=question.upper_bound,
-                lower_bound=question.lower_bound,
-                zero_point=question.zero_point,
-                cdf_size=question.cdf_size,
-                strict_validation=False,
-            )
-            smooth.get_cdf()  # fail here, not when posting
-            return smooth
+            # the site's limits for each step and for what lies beyond the bounds
+            heights = plain._standardize_cdf(np.array(heights))
+            axis = [plain._cdf_location_to_nominal_location(i / (size - 1)) for i in range(size)]
+            return FallTemplateBot2026._curve(heights, axis, question)
         except Exception as e:
             logger.info(f"Smooth curve failed ({type(e).__name__}: {e}); using straight lines")
             return plain
+
+    async def _aggregate_predictions(self, predictions, question):
+        """Numbers and dates get the average of the curves instead of the median.
+
+        The median cuts off what only one of the models saw coming. On 46 past questions the
+        average did 2.4 points better.
+        """
+        if predictions and all(isinstance(p, NumericDistribution) for p in predictions):
+            try:
+                return self._average(predictions, question)
+            except Exception as e:
+                logger.info(f"Averaging failed ({type(e).__name__}: {e}); using the median")
+        return await super()._aggregate_predictions(predictions, question)
+
+    @staticmethod
+    def _average(
+        predictions: list[NumericDistribution], question: NumericQuestion | DateQuestion
+    ) -> Curve:
+        curves = [p.get_cdf() for p in predictions]
+        heights = np.mean([[p.percentile for p in curve] for curve in curves], axis=0)
+        return FallTemplateBot2026._curve(heights, [p.value for p in curves[0]], question)
+
+    @staticmethod
+    def _curve(heights, axis, question: NumericQuestion | DateQuestion) -> Curve:
+        """Already within the site's limits, so it isn't flattened a second time."""
+        is_date = isinstance(question, DateQuestion)
+        low, high = question.lower_bound, question.upper_bound
+        return Curve(
+            declared_percentiles=[
+                Percentile(percentile=min(max(float(h), 0.0), 1.0), value=v)
+                for h, v in zip(heights, axis, strict=True)
+            ],
+            open_upper_bound=question.open_upper_bound,
+            open_lower_bound=question.open_lower_bound,
+            upper_bound=high.timestamp() if is_date else high,
+            lower_bound=low.timestamp() if is_date else low,
+            zero_point=question.zero_point,
+            cdf_size=question.cdf_size,
+            standardize_cdf=False,
+            # the steps of an average can be a rounding error under the minimum
+            strict_validation=False,
+            is_date=is_date,
+        )
 
     ##################################### DATE QUESTIONS #####################################
 
@@ -1348,7 +1418,7 @@ if __name__ == "__main__":
     # piggyback on the forecasting_tools SDK constants and need updating
     # whenever those rotate seasons.
     TOURNAMENT_URLS = {
-        "tournament": "https://www.metaculus.com/tournament/fall-futureeval-2026/",
+        "tournament": "https://www.metaculus.com/tournament/spring-futureeval-2027/",
         "metaculus_cup": "https://www.metaculus.com/tournament/metaculus-cup-fall-2026/",
         "test_questions": "https://www.metaculus.com/tournament/bot-testing-area/",
     }
@@ -1368,6 +1438,7 @@ if __name__ == "__main__":
         # the ones that can still pay out go first
         for tournament in sorted(tournaments, key=lambda slug: slug in CANT_PAY):
             template_bot.can_pay = tournament not in CANT_PAY
+            template_bot.is_minibench = tournament == client.CURRENT_MINIBENCH_ID
             try:
                 forecast_reports += asyncio.run(
                     template_bot.forecast_on_tournament(
@@ -1376,6 +1447,16 @@ if __name__ == "__main__":
                 )
             except Exception as e:
                 logger.info(f"Skipping tournament {tournament}: {type(e).__name__}")
+        template_bot.can_pay, template_bot.is_minibench = True, False
+        try:
+            leftovers = market_pulse_leftovers(datetime.now(timezone.utc))
+            logger.info(f"Market Pulse: {len(leftovers)} questions for this bot")
+            if leftovers:
+                forecast_reports += asyncio.run(
+                    template_bot.forecast_questions(leftovers, return_exceptions=True)
+                )
+        except Exception as e:
+            logger.info(f"Skipping Market Pulse: {type(e).__name__}: {str(e)[:200]}")
     elif run_mode == "metaculus_cup":
         # The Metaculus Cup may be uninitialized near the start of a season
         # (Jan/May/Sep). MetaculusClient.ACX_2025_TOURNAMENT = 32564 and

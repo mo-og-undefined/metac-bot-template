@@ -48,6 +48,7 @@ jobs:
           done
           uv run --group integrations python .github/review/fetch_posts.py out/posts \
             $(ls out/*/review.json 2>/dev/null) $(cat .github/review/posts.txt 2>/dev/null)
+          uv run --group integrations python .github/review/compare.py out || true
           tar czf out.tgz -C out .
           echo "=====BUNDLE-START====="
           base64 out.tgz
