@@ -33,7 +33,9 @@ jobs:
         run: uv sync --locked
       - name: Run checks
         # e.g. --full 47050 for a full forecast on an old question (costs a bit of credit)
-        run: uv run python -u test_research.py --tournaments spring-futureeval-2027,minibench
+        run: |
+          uv run python -u test_research.py --free --full 47342
+          uv run python -u test_research.py --free --posting
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
