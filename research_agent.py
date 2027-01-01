@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, quote_plus, urljoin, urlparse
 import httpx
 
 import answers
+import ask_news
 import data_tools
 import free_news
 import market_data
@@ -43,6 +44,9 @@ UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 )
+# For opening pages. FRED, BLS, the CDC, the SEC and the Labor Department turn away
+# anything that pretends to be Chrome, but let a bot in that says it is one.
+PAGE_UA = "metac-bot-template (forecasting bot)"
 
 
 # reading pages
@@ -169,7 +173,7 @@ async def _get(client: httpx.AsyncClient, url: str) -> httpx.Response:
     for _ in range(6):
         if not await _is_public(url):
             raise ValueError("not a public web address")
-        async with client.stream("GET", url) as response:
+        async with client.stream("GET", url, headers={"User-Agent": PAGE_UA}) as response:
             if response.is_redirect and response.headers.get("location"):
                 url = urljoin(url, response.headers["location"])
                 continue
@@ -557,7 +561,7 @@ def _label(action: dict) -> str:
     details = [
         str(action[key])
         for key in ("query", "url", "ticker", "place", "measure", "league", "player", "team",
-                    "start", "end", "day", "threshold")
+                    "start", "end", "day", "threshold", "hours")
         if action.get(key)
     ]
     return " ".join([str(action.get("tool")), *details]).strip()
@@ -590,6 +594,8 @@ async def _run_action(
             return await search(client, action.get("query", ""), key, engines)
         if tool == "open":
             return await open_page(client, action.get("url", ""), str(action.get("find") or ""))
+        if tool == "asknews":
+            return await ask_news.news(action["question"], action["hours"])
         if tool == "market":
             return await market(action.get("ticker", ""), resolves)
         if tool == "prediction_markets":
@@ -611,9 +617,12 @@ async def _run_action(
 
 async def investigate(
     question, llm, reviewer=None, independent=None, openrouter_key: str | None = None,
-    engines: tuple[str, ...] = ("parallel", "exa"),
+    engines: tuple[str, ...] = ("parallel", "exa"), news_hours: int = 48,
 ) -> str:
-    """Returns the brief. Raises if nothing was found."""
+    """Returns the brief. Raises if nothing was found.
+
+    news_hours: how far back AskNews searches, more than 48 costs more.
+    """
     reviewer = reviewer or llm
     text = question_text(question)
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
@@ -686,11 +695,13 @@ async def investigate(
             useful += 1
             notes.append(f"[start] simulation of the market moves asked about\n{simulated}")
         # always start with the linked pages and a plain search
-        await look_up(
-            "start",
-            [{"tool": "open", "url": url, "find": topic} for url in linked_sources(question)]
-            + [{"tool": "search", "query": topic}],
-        )
+        first = [{"tool": "open", "url": url, "find": topic} for url in linked_sources(question)]
+        first.append({"tool": "search", "query": topic})
+        if ask_news.available():
+            first.append(
+                {"tool": "asknews", "question": question.question_text, "hours": news_hours}
+            )
+        await look_up("start", first)
         for turn in range(1, MAX_TURNS + 1):
             if time.monotonic() - started > TIME_LIMIT_SECONDS:
                 logger.info(f"Research for {question.page_url}: out of time after {turn - 1} turns")

@@ -171,7 +171,9 @@ def smooth_cdf(
         curve = curve / curve[-1]
     if not np.isfinite(curve).all():
         return None
-    # keep it strictly increasing
+    # Keep it strictly increasing. The library rejects steps under 5e-5. It adds 1% spread
+    # evenly itself, which is only enough up to 200 steps.
+    even = max(1e-6, (5e-5 * (size - 1) * 1.01 - 0.01) / 0.98)
     ramp = np.linspace(0, 1, size)
-    curve = (1 - 2e-6) * curve + 1e-6 * ramp + (1e-6 if open_low else 0.0)
+    curve = (1 - even - 1e-6) * curve + even * ramp + (1e-6 if open_low else 0.0)
     return np.clip(np.maximum.accumulate(curve), 0, 1).tolist()
