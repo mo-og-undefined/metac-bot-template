@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, quote_plus, urljoin, urlparse
 import httpx
 
 import answers
+import ask_news
 import data_tools
 import free_news
 import market_data
@@ -43,6 +44,9 @@ UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 )
+# For opening pages. FRED, BLS, the CDC, the SEC and the Labor Department turn away
+# anything that pretends to be Chrome, but let a bot in that says it is one.
+PAGE_UA = "metac-bot-template (forecasting bot)"
 
 
 # reading pages
@@ -109,6 +113,46 @@ def _csv_digest(text: str) -> str:
     )[:PAGE_CHARS]
 
 
+def _json_digest(text: str, find: str) -> str:
+    """One record per line: the first ones, the last ones and those that match `find`."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return relevant_parts(text, find)
+    lists = [data] if isinstance(data, list) else []
+    if isinstance(data, dict):
+        lists = [value for value in data.values() if isinstance(value, list)]
+    records = max(lists, key=len, default=[])
+    if len(records) < 2 or not isinstance(records[0], (dict, list)):
+        return relevant_parts(json.dumps(data, indent=1, ensure_ascii=False), find)
+    words = re.findall(r"[a-z]{3,}", find.lower())
+
+    def line(record) -> str:
+        if not isinstance(record, dict):
+            return json.dumps(record, ensure_ascii=False)[:300]
+        fields = {}
+        for name, value in record.items():
+            fields.update(value if isinstance(value, dict) else {name: value})
+        shown = [f"{k}: {str(v)[:80]}" for k, v in fields.items() if v not in (None, "", [], {})]
+        if sum(map(len, shown)) > 700:  # too many fields, keep the ones asked about
+            shown = shown[:8] + [f for f in shown[8:] if any(w in f.split(":")[0].lower() for w in words)]
+        return " | ".join(shown)[:900]
+
+    lines = [line(record) for record in records]
+    if isinstance(data, dict):
+        about = {k: v for k, v in data.items() if not isinstance(v, list)}
+        lines.insert(0, json.dumps(about, ensure_ascii=False)[:500])
+    if sum(map(len, lines)) <= PAGE_CHARS:
+        return "\n".join(lines)
+    half, first, last = PAGE_CHARS // 2, 1, 1
+    while first < 5 and sum(map(len, lines[: first + 1])) < half // 3:
+        first += 1
+    while last < 12 and sum(map(len, lines[-last - 1 :])) < half * 2 // 3:
+        last += 1
+    ends = [*lines[:first], f"... ({len(records)} records in all) ...", *lines[-last:]]
+    return "\n".join(ends) + "\n" + relevant_parts("\n".join(lines[first:-last]), find, half)
+
+
 def relevant_parts(text: str, find: str, limit: int = PAGE_CHARS) -> str:
     """Shorten a page to its start plus the paragraphs that match `find`."""
     if len(text) <= limit:
@@ -169,7 +213,7 @@ async def _get(client: httpx.AsyncClient, url: str) -> httpx.Response:
     for _ in range(6):
         if not await _is_public(url):
             raise ValueError("not a public web address")
-        async with client.stream("GET", url) as response:
+        async with client.stream("GET", url, headers={"User-Agent": PAGE_UA}) as response:
             if response.is_redirect and response.headers.get("location"):
                 url = urljoin(url, response.headers["location"])
                 continue
@@ -201,7 +245,7 @@ async def open_page(client: httpx.AsyncClient, url: str, find: str = "") -> str:
         elif "csv" in kind or urlparse(url).path.lower().endswith(".csv"):
             return _csv_digest(response.text)
         elif "json" in kind:
-            return relevant_parts(response.text, find)
+            return _json_digest(response.text, find)
         elif "html" in kind or "xml" in kind or "text/plain" in kind or not kind:
             text = response.text if "text/plain" in kind else html_to_text(response.text)
             if len(text) >= 600:
@@ -557,7 +601,7 @@ def _label(action: dict) -> str:
     details = [
         str(action[key])
         for key in ("query", "url", "ticker", "place", "measure", "league", "player", "team",
-                    "start", "end", "day", "threshold")
+                    "start", "end", "day", "threshold", "hours")
         if action.get(key)
     ]
     return " ".join([str(action.get("tool")), *details]).strip()
@@ -590,6 +634,8 @@ async def _run_action(
             return await search(client, action.get("query", ""), key, engines)
         if tool == "open":
             return await open_page(client, action.get("url", ""), str(action.get("find") or ""))
+        if tool == "asknews":
+            return await ask_news.news(action["question"], action["hours"])
         if tool == "market":
             return await market(action.get("ticker", ""), resolves)
         if tool == "prediction_markets":
@@ -611,9 +657,12 @@ async def _run_action(
 
 async def investigate(
     question, llm, reviewer=None, independent=None, openrouter_key: str | None = None,
-    engines: tuple[str, ...] = ("parallel", "exa"),
+    engines: tuple[str, ...] = ("parallel", "exa"), news_hours: int = 48,
 ) -> str:
-    """Returns the brief. Raises if nothing was found."""
+    """Returns the brief. Raises if nothing was found.
+
+    news_hours: how far back AskNews searches, more than 48 costs more.
+    """
     reviewer = reviewer or llm
     text = question_text(question)
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
@@ -686,11 +735,13 @@ async def investigate(
             useful += 1
             notes.append(f"[start] simulation of the market moves asked about\n{simulated}")
         # always start with the linked pages and a plain search
-        await look_up(
-            "start",
-            [{"tool": "open", "url": url, "find": topic} for url in linked_sources(question)]
-            + [{"tool": "search", "query": topic}],
-        )
+        first = [{"tool": "open", "url": url, "find": topic} for url in linked_sources(question)]
+        first.append({"tool": "search", "query": topic})
+        if ask_news.available():
+            first.append(
+                {"tool": "asknews", "question": question.question_text, "hours": news_hours}
+            )
+        await look_up("start", first)
         for turn in range(1, MAX_TURNS + 1):
             if time.monotonic() - started > TIME_LIMIT_SECONDS:
                 logger.info(f"Research for {question.page_url}: out of time after {turn - 1} turns")
