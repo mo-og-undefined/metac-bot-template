@@ -24,3 +24,5 @@ jobs:
           version: "0.13.1"
       - run: uv sync --locked
       - run: uv run python -u .github/probe/pages.py
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
